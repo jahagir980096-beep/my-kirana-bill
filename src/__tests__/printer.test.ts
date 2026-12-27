@@ -425,6 +425,68 @@ describe('printerService', () => {
     expect(styleEl?.textContent).toContain('size: A4 portrait');
     expect(styleEl?.textContent).toContain('margin: 8mm');
   });
+
+  it('opens WhatsApp directly via Electron openExternalUrl without auto-downloading a PDF', async () => {
+    const { shareBillDirectToWhatsApp } = await import('../components/BillReceiptModal');
+    const openExternalUrl = vi.fn().mockResolvedValue({ ok: true });
+    (window as unknown as { kiranaDesktop?: unknown }).kiranaDesktop = {
+      isDesktop: true,
+      openExternalUrl,
+    };
+
+    const clickedAnchors: Array<{ href: string; download: string }> = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clickedAnchors.push({ href: this.href, download: this.download });
+      });
+
+    try {
+      const settings = makeSettings({
+        printer: { paperSize: 'A4', connectionType: 'browser', autoPrint: false },
+      });
+      const bill = makeBill({ customerName: 'Sita Devi', customerPhone: '9800961009' });
+
+      const result = await shareBillDirectToWhatsApp(bill, settings, 'A4', 'en');
+      expect(result?.type).toBe('success');
+      expect(openExternalUrl).toHaveBeenCalledTimes(1);
+      const calledUrl = openExternalUrl.mock.calls[0][0] as string;
+      expect(calledUrl.startsWith('https://wa.me/9779800961009?text=')).toBe(true);
+      expect(decodeURIComponent(calledUrl)).toContain('#0001');
+      // Must NOT auto-download a PDF file on Electron WhatsApp click
+      expect(clickedAnchors.filter((a) => Boolean(a.download))).toHaveLength(0);
+    } finally {
+      clickSpy.mockRestore();
+      delete (window as unknown as { kiranaDesktop?: unknown }).kiranaDesktop;
+    }
+  });
+
+  it('opens WhatsApp wa.me link in browsers without file share instead of downloading PDF', async () => {
+    const { shareBillDirectToWhatsApp } = await import('../components/BillReceiptModal');
+    const clickedAnchors: Array<{ href: string; download: string; target: string }> = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clickedAnchors.push({ href: this.href, download: this.download, target: this.target });
+      });
+
+    try {
+      const settings = makeSettings({
+        printer: { paperSize: 'A4', connectionType: 'browser', autoPrint: false },
+      });
+      const bill = makeBill({ customerName: 'Ram', customerPhone: '9812345678' });
+
+      const result = await shareBillDirectToWhatsApp(bill, settings, 'A4', 'ne');
+      expect(result?.type).toBe('success');
+      expect(clickedAnchors.filter((a) => Boolean(a.download))).toHaveLength(0);
+      const waAnchors = clickedAnchors.filter((a) => a.href.startsWith('https://wa.me/9779812345678'));
+      expect(waAnchors).toHaveLength(1);
+      expect(waAnchors[0].target).toBe('_blank');
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
 });
+
 
 

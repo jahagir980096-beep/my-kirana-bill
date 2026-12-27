@@ -19,8 +19,51 @@ const { startEmbeddedLocalSyncServer } = require('./localSyncServer.cjs');
 
 let mainWindow = null;
 let closeFlushCompleted = false;
+let closeFlushInProgress = false;
 let closeFlushTimer = null;
 let embeddedSyncServer = null;
+
+function isAllowedExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'whatsapp:' || parsed.protocol === 'tel:' || parsed.protocol === 'mailto:') {
+      return true;
+    }
+    if (parsed.protocol === 'https:') {
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'wa.me' ||
+        host === 'api.whatsapp.com' ||
+        host === 'web.whatsapp.com' ||
+        host === 'www.whatsapp.com'
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function finalizeWindowCloseAndQuit(win) {
+  if (closeFlushTimer) {
+    clearTimeout(closeFlushTimer);
+    closeFlushTimer = null;
+  }
+  closeFlushCompleted = true;
+  closeFlushInProgress = false;
+  if (embeddedSyncServer) {
+    void embeddedSyncServer.close();
+    embeddedSyncServer = null;
+  }
+  const target = win && !win.isDestroyed() ? win : mainWindow;
+  if (target && !target.isDestroyed()) {
+    target.destroy();
+  }
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+}
 
 // Only files explicitly picked by the user via native dialog may be installed/launched.
 const pendingUpdateTokens = new Map();
@@ -65,7 +108,8 @@ function getDailyBackupDir() {
 }
 
 function atomicWriteFile(filePath, dataBuffer) {
-  const tmpPath = `${filePath}.${Date.now()}.tmp`;
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+  const tmpPath = `${filePath}.${uniqueSuffix}.tmp`;
   const fd = fs.openSync(tmpPath, 'w');
   try {
     fs.writeSync(fd, dataBuffer);
@@ -73,7 +117,25 @@ function atomicWriteFile(filePath, dataBuffer) {
   } finally {
     fs.closeSync(fd);
   }
-  fs.renameSync(tmpPath, filePath);
+  try {
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (err && (err.code === 'EPERM' || err.code === 'EBUSY')) {
+      fs.copyFileSync(tmpPath, filePath);
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // non-fatal temp cleanup
+      }
+    } else {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // non-fatal temp cleanup
+      }
+      throw err;
+    }
+  }
 }
 
 function pruneOldDailyBackups(dailyDir, maxFiles = 30) {
@@ -419,8 +481,8 @@ function getActiveUpdateMeta() {
     }
     const currentIndex = path.join(getUpdatesRootDir(), 'current', 'index.html');
     if (!fs.existsSync(currentIndex)) return null;
-    // If a newer EXE installer was installed, ignore the older ZIP patch.
-    if (compareSemver(app.getVersion(), parsed.version) > 0) {
+    // If an equal or newer EXE installer was installed, ignore any older ZIP patch.
+    if (compareSemver(app.getVersion(), parsed.version) >= 0) {
       return null;
     }
     return parsed;
@@ -475,6 +537,13 @@ function resolveAppIcon() {
 }
 
 function createMainWindow() {
+  if (closeFlushTimer) {
+    clearTimeout(closeFlushTimer);
+    closeFlushTimer = null;
+  }
+  closeFlushCompleted = false;
+  closeFlushInProgress = false;
+
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -493,8 +562,14 @@ function createMainWindow() {
     },
   });
 
-  // Prevent unexpected popup windows inside the POS terminal.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Open allowed external WhatsApp / phone links in Windows default app/browser;
+  // deny arbitrary unexpected popup windows inside the POS terminal.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
 
   const entryHtml = resolveAppEntryHtml();
   if (entryHtml) {
@@ -520,23 +595,25 @@ function createMainWindow() {
       return;
     }
     event.preventDefault();
-    if (closeFlushTimer) {
+
+    // If renderer crashed or user clicks X a second time while backup is flushing, exit immediately.
+    if (closeFlushInProgress || win.webContents.isCrashed()) {
+      finalizeWindowCloseAndQuit(win);
       return;
     }
+
+    closeFlushInProgress = true;
     try {
+      win.setTitle(`${APP_TITLE} — Saving Backup...`);
       win.webContents.send('kirana:before-close');
     } catch {
-      closeFlushCompleted = true;
-      win.destroy();
+      finalizeWindowCloseAndQuit(win);
       return;
     }
+
     closeFlushTimer = setTimeout(() => {
-      closeFlushTimer = null;
-      closeFlushCompleted = true;
-      if (!win.isDestroyed()) {
-        win.destroy();
-      }
-    }, 2000);
+      finalizeWindowCloseAndQuit(win);
+    }, 4500);
   });
 
   win.on('closed', () => {
@@ -544,6 +621,7 @@ function createMainWindow() {
       clearTimeout(closeFlushTimer);
       closeFlushTimer = null;
     }
+    closeFlushInProgress = false;
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -1095,15 +1173,24 @@ ipcMain.handle('kirana:readAutoBackup', async () => {
   }
 });
 
+ipcMain.handle('kirana:openExternalUrl', async (_event, payload = {}) => {
+  const url = typeof payload.url === 'string' ? payload.url.trim() : '';
+  if (!isAllowedExternalUrl(url)) {
+    return { ok: false, error: 'Unsupported external URL scheme.' };
+  }
+  try {
+    await shell.openExternal(url);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to open external application.',
+    };
+  }
+});
+
 ipcMain.on('kirana:backupFlushed', () => {
-  if (closeFlushTimer) {
-    clearTimeout(closeFlushTimer);
-    closeFlushTimer = null;
-  }
-  closeFlushCompleted = true;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.destroy();
-  }
+  finalizeWindowCloseAndQuit(mainWindow);
 });
 
 app.whenReady().then(async () => {

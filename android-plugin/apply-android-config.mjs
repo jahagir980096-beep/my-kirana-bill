@@ -179,8 +179,39 @@ function updateAndroidManifest() {
   }
 }
 
+function updateAndroidVersion() {
+  const pkgPath = path.join(projectRoot, 'package.json');
+  const gradlePath = path.join(androidRoot, 'app', 'build.gradle');
+  if (!fs.existsSync(pkgPath) || !fs.existsSync(gradlePath)) {
+    return;
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const rawVer = String(pkg.version || '1.0.0').trim().replace(/^v/i, '');
+  const parts = rawVer.split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const major = parts[0] ?? 1;
+  const minor = parts[1] ?? 0;
+  const patch = parts[2] ?? 0;
+  const versionCode = Math.max(1, major * 10000 + minor * 100 + patch);
+
+  let gradle = fs.readFileSync(gradlePath, 'utf8');
+  let modified = false;
+  if (/versionCode\s+\d+/.test(gradle)) {
+    gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+    modified = true;
+  }
+  if (/versionName\s+"[^"]*"/.test(gradle)) {
+    gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${rawVer}"`);
+    modified = true;
+  }
+  if (modified) {
+    fs.writeFileSync(gradlePath, gradle, 'utf8');
+    console.log(`Synced Android APK version -> versionName "${rawVer}" (versionCode ${versionCode}).`);
+  }
+}
+
 ensureAndroidPlatformExists();
 copyThermalPrinterPlugin();
 updateMainActivity();
 updateAndroidManifest();
+updateAndroidVersion();
 console.log('Android Capacitor thermal printer configuration applied successfully.');

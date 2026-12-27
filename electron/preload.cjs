@@ -29,4 +29,5 @@ contextBridge.exposeInMainWorld('kiranaDesktop', {
     return () => ipcRenderer.removeListener('kirana:before-close', handler);
   },
   notifyBackupFlushed: () => ipcRenderer.send('kirana:backupFlushed'),
+  openExternalUrl: (url) => ipcRenderer.invoke('kirana:openExternalUrl', { url }),
 });

@@ -479,4 +479,53 @@ describe('Close-Time Emergency Backup & Power-Loss Auto-Recovery', () => {
     expect(await getAllCustomers()).toHaveLength(1);
     expect(await getAllCustomerPayments()).toHaveLength(1);
   });
+
+  it('writes atomic JSON and ZIP backups to desktop disk when closing via X button', async () => {
+    await initDatabase();
+    await createBill({
+      items: [
+        {
+          id: 'l-close',
+          nameEn: 'Sugar',
+          nameNe: 'चिनी',
+          quantity: 1,
+          quantityUnit: 'KG',
+          rate: 110,
+          rateUnit: 'KG',
+          amount: 110,
+        },
+      ],
+      discount: 0,
+      paymentMethod: 'CASH',
+      language: 'en',
+    });
+
+    const writeAutoBackup = vi.fn().mockResolvedValue({
+      ok: true,
+      backupDir: 'C:\\Users\\Shop\\AppData\\Roaming\\MY KIRANA BILL\\Backups',
+      savedAt: Date.now(),
+    });
+    (window as unknown as { kiranaDesktop?: unknown }).kiranaDesktop = {
+      isDesktop: true,
+      writeAutoBackup,
+    };
+
+    try {
+      const res = await flushAutoBackupNow('electron-close');
+      expect(res.synced).toBe(true);
+      expect(writeAutoBackup.mock.calls.length).toBeGreaterThanOrEqual(1);
+      // Fast JSON call runs first, followed by full JSON + ZIP bundle
+      const lastCall = writeAutoBackup.mock.calls[writeAutoBackup.mock.calls.length - 1][0] as {
+        json?: string;
+        zipBytes?: Uint8Array;
+      };
+      expect(typeof lastCall.json).toBe('string');
+      expect(JSON.parse(lastCall.json!).bills).toHaveLength(1);
+      expect(lastCall.zipBytes).toBeInstanceOf(Uint8Array);
+      expect(lastCall.zipBytes!.byteLength).toBeGreaterThan(50);
+    } finally {
+      delete (window as unknown as { kiranaDesktop?: unknown }).kiranaDesktop;
+    }
+  });
 });
+

@@ -76,10 +76,7 @@ jobs:
         shell: pwsh
         working-directory: electron
         run: |
-          $pkgPath = "package.json"
-          $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
-          $pkg.version = "${{ needs.meta.outputs.version }}"
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path $pkgPath -Encoding UTF8
+          node -e "const fs=require('fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');" "${{ needs.meta.outputs.version }}"
           npm install
           npm run build:win
 
@@ -88,9 +85,9 @@ jobs:
         with:
           name: windows-exe-and-update
           path: |
-            electron/release/*.exe
-            release-updates/My-Kirana-Bill-Update-*.zip
-            release-updates/My-Kirana-Bill-Update-*.zip.sha256
+            electron/release/My-Kirana-Bill-Setup-${{ needs.meta.outputs.version }}.exe
+            release-updates/My-Kirana-Bill-Update-${{ needs.meta.outputs.version }}.zip
+            release-updates/My-Kirana-Bill-Update-${{ needs.meta.outputs.version }}.zip.sha256
           if-no-files-found: error
 
   build-android-apk:
@@ -172,6 +169,7 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
+          overwrite_files: true
           body: |
             ## MY KIRANA BILL ${{ needs.meta.outputs.tag }} — Public Release
 

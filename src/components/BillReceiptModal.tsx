@@ -30,7 +30,19 @@ interface BillReceiptModalProps {
   initialPrintFeedback?: { type: 'success' | 'error'; message: string } | null;
 }
 
-function formatWhatsAppPhone(rawPhone?: string): string {
+interface KiranaDesktopExternalBridge {
+  isDesktop?: boolean;
+  openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
+}
+
+function getDesktopExternalBridge(): KiranaDesktopExternalBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { kiranaDesktop?: KiranaDesktopExternalBridge })
+    .kiranaDesktop;
+  return bridge && bridge.isDesktop ? bridge : null;
+}
+
+export function formatWhatsAppPhone(rawPhone?: string): string {
   const digits = (rawPhone || '').replace(/\D+/g, '');
   if (!digits) return '';
   if (digits.startsWith('00977') || digits.startsWith('0091')) {
@@ -59,7 +71,31 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-function openExternalLink(url: string): void {
+export async function openWhatsAppExternalUrl(url: string): Promise<boolean> {
+  const desktop = getDesktopExternalBridge();
+  if (desktop?.openExternalUrl) {
+    try {
+      const res = await desktop.openExternalUrl(url);
+      if (res?.ok) {
+        return true;
+      }
+    } catch {
+      // fall through to anchor fallback (handled by Electron setWindowOpenHandler)
+    }
+  }
+
+  try {
+    const cap = (window as unknown as {
+      Capacitor?: { isNativePlatform?: () => boolean };
+    }).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      window.location.assign(url);
+      return true;
+    }
+  } catch {
+    // ignore native check
+  }
+
   const a = document.createElement('a');
   a.href = url;
   a.target = '_blank';
@@ -67,6 +103,7 @@ function openExternalLink(url: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+  return true;
 }
 
 export async function shareBillDirectToWhatsApp(
@@ -88,61 +125,94 @@ export async function shareBillDirectToWhatsApp(
     : `Bill-${bill.billNumber}-${formatLabel}.png`;
   const mimeType = isPdfShare ? 'application/pdf' : 'image/png';
 
-  try {
-    const blob = isPdfShare
-      ? await renderBillPdfBlob(bill, effectiveSettings, 'A4')
-      : await renderBillImageBlob(bill, effectiveSettings, paperSize);
+  const phone = formatWhatsAppPhone(bill.customerPhone);
+  const encodedText = encodeURIComponent(textBody);
+  const waUrl = phone
+    ? `https://wa.me/${phone}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`;
 
-    // 1. Mobile / supported browsers: share the actual A4 PDF or Thermal PNG directly to WhatsApp
-    if (blob && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        const file = new File([blob], filename, { type: mimeType });
-        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            title: `Bill #${bill.billNumber} (${formatLabel})`,
-            text: textBody,
-            files: [file],
-          });
-          return {
-            type: 'success',
-            message: tr(
-              language,
-              isPdfShare ? 'A4 PDF bill shared on WhatsApp!' : `${formatLabel} bill image shared!`,
-              isPdfShare ? 'A4 PDF बिल WhatsApp मा सेयर भयो!' : `${formatLabel} बिल फोटो सेयर भयो!`,
-            ),
-          };
-        }
-      } catch (shareErr) {
-        if (shareErr instanceof Error && shareErr.name === 'AbortError') {
-          return null;
+  const isElectronDesktop = Boolean(getDesktopExternalBridge()?.isDesktop);
+
+  // Check synchronously inside click gesture whether OS native file sharing is supported (Android/iOS browsers)
+  let supportsFileShare = false;
+  if (
+    !isElectronDesktop &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  ) {
+    try {
+      const probe = new File(['k'], filename, { type: mimeType });
+      supportsFileShare = navigator.canShare({ files: [probe] });
+    } catch {
+      supportsFileShare = false;
+    }
+  }
+
+  try {
+    // 1. Mobile browsers with native file-share support: send real PDF/PNG + bill text directly
+    if (supportsFileShare) {
+      const blob = isPdfShare
+        ? await renderBillPdfBlob(bill, effectiveSettings, 'A4')
+        : await renderBillImageBlob(bill, effectiveSettings, paperSize);
+      if (blob) {
+        try {
+          const file = new File([blob], filename, { type: mimeType });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              title: `Bill #${bill.billNumber} (${formatLabel})`,
+              text: textBody,
+              files: [file],
+            });
+            return {
+              type: 'success',
+              message: tr(
+                language,
+                isPdfShare ? 'A4 PDF bill shared on WhatsApp!' : `${formatLabel} bill image shared!`,
+                isPdfShare ? 'A4 PDF बिल WhatsApp मा सेयर भयो!' : `${formatLabel} बिल फोटो सेयर भयो!`,
+              ),
+            };
+          }
+        } catch (shareErr) {
+          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+            return null;
+          }
+          // Non-abort share failure falls back cleanly to opening WhatsApp directly below
         }
       }
     }
 
-    // 2. Desktop / fallback: auto-download A4 PDF (or Thermal PNG) + open WhatsApp directly to customer's number
-    if (blob) {
-      triggerBlobDownload(blob, filename);
+    // 2. Windows Desktop (.exe), PC Browsers & APK fallback:
+    // Open WhatsApp directly with customer number + full itemized bill text WITHOUT unwanted PDF download!
+    // (Save A4 PDF / Save PNG button remains right beside WhatsApp if user ever wants the file.)
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(textBody).catch(() => {});
     }
 
-    const phone = formatWhatsAppPhone(bill.customerPhone);
-    const encodedText = encodeURIComponent(textBody);
-    const url = phone
-      ? `https://wa.me/${phone}?text=${encodedText}`
-      : `https://wa.me/?text=${encodedText}`;
-    openExternalLink(url);
+    const opened = await openWhatsAppExternalUrl(waUrl);
+    if (!opened) {
+      return {
+        type: 'error',
+        message: tr(
+          language,
+          'Could not open WhatsApp. Please use Copy Bill.',
+          'WhatsApp खोल्न सकिएन। बिल कपी गर्नुहोस्।',
+        ),
+      };
+    }
 
     return {
       type: 'success',
-      message: blob
+      message: phone
         ? tr(
             language,
-            `Opening WhatsApp + saved ${filename} to attach directly!`,
-            `WhatsApp खुल्दैछ र ${filename} सेभ भयो (सिधै attach गरी पठाउनुहोस्)!`,
+            `Opening WhatsApp for ${bill.customerName || phone} with full bill!`,
+            `${bill.customerName || phone} को WhatsApp मा पूरा बिल खुल्दैछ!`,
           )
         : tr(
             language,
-            `Opening WhatsApp with ${formatLabel} bill...`,
-            `${formatLabel} बिलसहित WhatsApp खुल्दैछ...`,
+            `Opening WhatsApp with ${formatLabel} bill! (Copied too for quick paste)`,
+            `${formatLabel} बिलसहित WhatsApp खुल्दैछ! (कपी पनि भयो)`,
           ),
     };
   } catch {

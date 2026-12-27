@@ -1602,15 +1602,29 @@ export async function syncBackupToFolderNow(
 ): Promise<FolderSyncResult> {
   activeWritesCount += 1;
   try {
-    // 1. Always update instant local snapshot + synchronous emergency backup first
+    // 1. Always update instant local snapshot + synchronous emergency backup first (~15ms)
     await saveLocalInstantSnapshot(reason).catch(() => {});
 
-    // 2. If running inside Electron desktop, atomically write ZIP + JSON to OS disk (fsync)
+    // 2. If running inside Electron desktop, atomically write latest-backup.json immediately (~10ms)
+    // BEFORE slower Excel/ZIP compression so clicking X always preserves the latest data.
     let desktopSynced = false;
     let desktopDir: string | undefined;
     const desktop = getDesktopBridge();
     let preparedBundle: Awaited<ReturnType<typeof buildBackupZipBundle>> | null = null;
     if (desktop?.writeAutoBackup) {
+      if (latestCachedBackupJson) {
+        try {
+          const fastJsonRes = await desktop.writeAutoBackup({
+            json: latestCachedBackupJson,
+          });
+          if (fastJsonRes?.ok) {
+            desktopSynced = true;
+            desktopDir = fastJsonRes.backupDir;
+          }
+        } catch {
+          // continue to ZIP attempt
+        }
+      }
       try {
         preparedBundle = await buildBackupZipBundle();
         const diskRes = await desktop.writeAutoBackup({
@@ -1622,7 +1636,7 @@ export async function syncBackupToFolderNow(
           desktopDir = diskRes.backupDir;
         }
       } catch {
-        // continue to linked folder sync even if desktop write fails
+        // continue to linked folder sync even if desktop ZIP write fails
       }
     }
 

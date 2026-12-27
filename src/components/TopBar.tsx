@@ -10,6 +10,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { APP_VERSION } from '../utils/offlineUpdater';
 import type { AppPage } from './uiHelpers';
 import { tr } from './uiHelpers';
 
@@ -57,7 +58,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 MY KIRANA BILL
               </span>
               <span className="hidden sm:block text-[11px] lg:text-[10px] font-medium text-green-700 leading-tight">
-                {tr(language, 'Nepal Grocery POS', 'किराना बिलिङ प्रणाली')}
+                {tr(language, 'Nepal Grocery POS', 'किराना बिलिङ प्रणाली')} • v{APP_VERSION}
               </span>
             </span>
           </button>

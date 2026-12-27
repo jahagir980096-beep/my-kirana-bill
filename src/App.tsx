@@ -174,8 +174,18 @@ export function App() {
     let detachDesktopClose: (() => void) | undefined;
     if (desktopBridge?.isDesktop && desktopBridge.onBeforeClose) {
       detachDesktopClose = desktopBridge.onBeforeClose(() => {
-        saveEmergencyBackupSync('electron-close');
-        void flushAutoBackupNow('electron-close').finally(() => {
+        try {
+          saveEmergencyBackupSync('electron-close');
+        } catch {
+          // non-fatal before-close guard
+        }
+        const safeTimeout = new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 3800);
+        });
+        void Promise.race([
+          flushAutoBackupNow('electron-close').catch(() => {}),
+          safeTimeout,
+        ]).finally(() => {
           desktopBridge.notifyBackupFlushed?.();
         });
       });

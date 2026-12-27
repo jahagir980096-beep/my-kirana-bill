@@ -43,7 +43,10 @@ import {
 } from '../utils/formatters';
 import { formatDualDate } from '../utils/nepaliDate';
 import { transliterateToNepali } from '../utils/transliterate';
-import { BillReceiptModal } from '../components/BillReceiptModal';
+import {
+  BillReceiptModal,
+  openWhatsAppExternalUrl,
+} from '../components/BillReceiptModal';
 import {
   paymentBadgeClass,
   paymentMethodLabel,
@@ -519,14 +522,14 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       ),
     );
     const url = phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
-    try {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch {
-      setFeedback({
-        type: 'error',
-        message: tr(language, 'Could not open WhatsApp.', 'WhatsApp खोल्न सकिएन।'),
-      });
-    }
+    void openWhatsAppExternalUrl(url).then((opened) => {
+      if (!opened) {
+        setFeedback({
+          type: 'error',
+          message: tr(language, 'Could not open WhatsApp.', 'WhatsApp खोल्न सकिएन।'),
+        });
+      }
+    });
   };
 
   const handleCopyStatement = async () => {

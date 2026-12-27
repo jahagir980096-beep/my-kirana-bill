@@ -276,7 +276,25 @@ function createDesktopSyncHttpHandler(options = {}) {
     ensureDirs();
     const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, targetPath);
+    try {
+      fs.renameSync(tmpPath, targetPath);
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EBUSY')) {
+        fs.copyFileSync(tmpPath, targetPath);
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // non-fatal temp cleanup
+        }
+      } else {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // non-fatal temp cleanup
+        }
+        throw err;
+      }
+    }
   }
 
   function readStoredAuth() {
@@ -659,7 +677,31 @@ async function startEmbeddedLocalSyncServer({ dataDir, staticDir, preferredPort 
         lanUrls: getLanUrls(boundPort),
         close: () =>
           new Promise((resolve) => {
-            server.close(() => resolve());
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+            const guardTimer = setTimeout(finish, 800);
+            if (typeof guardTimer.unref === 'function') {
+              guardTimer.unref();
+            }
+            try {
+              if (typeof server.closeIdleConnections === 'function') {
+                server.closeIdleConnections();
+              }
+              if (typeof server.closeAllConnections === 'function') {
+                server.closeAllConnections();
+              }
+              server.close(() => {
+                clearTimeout(guardTimer);
+                finish();
+              });
+            } catch {
+              clearTimeout(guardTimer);
+              finish();
+            }
           }),
       };
     } catch (err) {
