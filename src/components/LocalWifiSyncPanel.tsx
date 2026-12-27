@@ -12,12 +12,12 @@ import {
 } from 'lucide-react';
 import {
   checkLocalSyncServer,
+  connectAndVerifySyncServer,
   getLastLocalSyncAt,
   getSavedSyncServerUrl,
   isLocalSyncConnected,
   loginShopSyncPin,
   logoutLocalSync,
-  setSavedSyncServerUrl,
   setupShopSyncPin,
   subscribeLocalSyncState,
   syncNowWithLocalServer,
@@ -69,30 +69,71 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
   const handleSaveServerUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg(null);
+    setChecking(true);
     try {
-      const normalized = setSavedSyncServerUrl(serverUrlInput);
-      setServerUrlInput(normalized);
-      logoutLocalSync();
-      await refreshServerInfo(normalized);
-      setStatusMsg({
-        type: 'success',
-        text: normalized
-          ? tr(
-              language,
-              `Shop PC address saved: ${normalized}`,
-              `पसल कम्प्युटर ठेगाना सुरक्षित भयो: ${normalized}`,
-            )
-          : tr(
-              language,
-              'Using this device / current shop server directly.',
-              'हालको यही सर्भर प्रयोग भइरहेको छ।',
-            ),
-      });
+      const result = await connectAndVerifySyncServer(serverUrlInput);
+      setServerUrlInput(result.savedUrl);
+      setServerInfo(result.info);
+      if (result.ok) {
+        setStatusMsg({
+          type: 'success',
+          text: result.savedUrl
+            ? tr(
+                language,
+                `Connected to Shop PC at ${result.savedUrl}`,
+                `पसल PC सँग जोडियो: ${result.savedUrl}`,
+              )
+            : tr(
+                language,
+                'Connected to this PC shop server directly.',
+                'यही PC को पसल सर्भरसँग सीधा जोडियो।',
+              ),
+        });
+      } else {
+        setStatusMsg({
+          type: 'error',
+          text: result.savedUrl
+            ? tr(
+                language,
+                `Could not reach ${result.savedUrl}. If you are on the Shop PC itself, click "Use This PC". On mobile, check the Shop PC URL with :3000 (e.g. http://192.168.x.x:3000).`,
+                `${result.savedUrl} मा सर्भर भेटिएन। यदि यही पसल PC चलाउँदै हुनुहुन्छ भने "यही PC प्रयोग" थिच्नुहोस्। मोबाइलबाट :3000 सहितको ठेगाना हाल्नुहोस्।`,
+              )
+            : tr(
+                language,
+                'Local Shop Server not detected on this browser. Install & open MY KIRANA BILL on the Shop PC or start the shop server.',
+                'यस ब्राउजरमा लोकल पसल सर्भर भेटिएन। पसल PC मा MY KIRANA BILL एप खोल्नुहोस्।',
+              ),
+        });
+      }
     } catch (err) {
       setStatusMsg({
         type: 'error',
         text: err instanceof Error ? err.message : 'Invalid URL.',
       });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleUseThisPc = async () => {
+    setStatusMsg(null);
+    setChecking(true);
+    try {
+      const result = await connectAndVerifySyncServer('');
+      setServerUrlInput('');
+      setServerInfo(result.info);
+      if (result.ok) {
+        setStatusMsg({
+          type: 'success',
+          text: tr(
+            language,
+            'Switched back to this PC shop server.',
+            'यही PC को पसल सर्भरमा फर्कियो।',
+          ),
+        });
+      }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -264,59 +305,88 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
       </div>
 
       {/* Status bar */}
-      <div
-        className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold ${
-          connected && serverInfo?.available
-            ? 'bg-green-50 border-green-300 text-green-900'
-            : serverInfo?.available
-              ? 'bg-blue-50 border-blue-200 text-blue-900'
-              : 'bg-amber-50 border-amber-200 text-amber-900'
-        }`}
-      >
-        <div className="inline-flex items-center gap-2">
-          {serverInfo?.available ? (
-            <Wifi className="w-4 h-4 text-green-700 shrink-0" />
-          ) : (
-            <WifiOff className="w-4 h-4 text-amber-700 shrink-0" />
-          )}
-          <span>
-            {checking
-              ? tr(language, 'Checking local shop server...', 'लोकल पसल सर्भर जाँच हुँदैछ...')
-              : connected && serverInfo?.available
-                ? tr(
-                    language,
-                    'Connected: Auto-Saving Directly to Local Disk + Shop Wi-Fi',
-                    'जोडिएको छ: सीधा लोकल डिस्क + पसल Wi-Fi मा अटो-सेभ भइरहेको छ',
-                  )
+      {(() => {
+        const desktopBridge = (
+          window as unknown as {
+            kiranaDesktop?: {
+              isDesktop?: boolean;
+              openBackupFolder?: () => Promise<{ ok: boolean }>;
+            };
+          }
+        ).kiranaDesktop;
+        const isDesktopOffline = Boolean(desktopBridge?.isDesktop) && !serverInfo?.available;
+        return (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold ${
+              (connected && serverInfo?.available) || isDesktopOffline
+                ? 'bg-green-50 border-green-300 text-green-900'
                 : serverInfo?.available
-                  ? serverInfo.pinConfigured
+                  ? 'bg-blue-50 border-blue-200 text-blue-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <div className="inline-flex items-center gap-2">
+              {serverInfo?.available || isDesktopOffline ? (
+                <Wifi className="w-4 h-4 text-green-700 shrink-0" />
+              ) : (
+                <WifiOff className="w-4 h-4 text-amber-700 shrink-0" />
+              )}
+              <span>
+                {checking
+                  ? tr(language, 'Checking local shop server...', 'लोकल पसल सर्भर जाँच हुँदैछ...')
+                  : connected && serverInfo?.available
                     ? tr(
                         language,
-                        'Local Disk Server Ready — Enter Shop Sync PIN to Connect',
-                        'लोकल डिस्क सर्भर तयार छ — जोड्न पसल सिङ्क PIN हाल्नुहोस्',
+                        'Connected: Auto-Saving Directly to Local Disk + Shop Wi-Fi',
+                        'जोडिएको छ: सीधा लोकल डिस्क + पसल Wi-Fi मा अटो-सेभ भइरहेको छ',
                       )
-                    : tr(
-                        language,
-                        'Local Disk Server Ready — Set Your Shop Sync PIN Below',
-                        'लोकल डिस्क सर्भर तयार छ — तल आफ्नो पसल सिङ्क PIN सेट गर्नुहोस्',
-                      )
-                  : tr(
-                      language,
-                      'Local Server Not Reached (Enter Shop PC Wi-Fi URL below if connecting from mobile)',
-                      'लोकल सर्भर भेटिएन (मोबाइलबाट जोड्दै हुनुहुन्छ भने तल पसल PC को Wi-Fi ठेगाना हाल्नुहोस्)',
-                    )}
-          </span>
-        </div>
+                    : serverInfo?.available
+                      ? serverInfo.pinConfigured
+                        ? tr(
+                            language,
+                            'Local Disk Server Ready — Enter Shop Sync PIN to Connect',
+                            'लोकल डिस्क सर्भर तयार छ — जोड्न पसल सिङ्क PIN हाल्नुहोस्',
+                          )
+                        : tr(
+                            language,
+                            'Local Disk Server Ready — Set Your Shop Sync PIN Below',
+                            'लोकल डिस्क सर्भर तयार छ — तल आफ्नो पसल सिङ्क PIN सेट गर्नुहोस्',
+                          )
+                      : isDesktopOffline
+                        ? tr(
+                            language,
+                            'Windows PC Hard-Disk Auto-Backup Active (Offline Mode — No Internet Needed)',
+                            'Windows PC हार्ड-डिस्क अटो-ब्याकअप सक्रिय छ (अफलाइन मोड — इन्टरनेट बिना सुरक्षित)',
+                          )
+                        : tr(
+                            language,
+                            'Local Server Not Reached (Enter Shop PC Wi-Fi URL below if connecting from mobile)',
+                            'लोकल सर्भर भेटिएन (मोबाइलबाट जोड्दै हुनुहुन्छ भने तल पसल PC को Wi-Fi ठेगाना हाल्नुहोस्)',
+                          )}
+              </span>
+            </div>
 
-        {serverInfo?.available && (
-          <span className="text-[11px] font-semibold opacity-90">
-            {tr(language, 'On Disk:', 'डिस्कमा:')}{' '}
-            {serverInfo.stats.billsCount} {tr(language, 'Bills', 'बिल')} ·{' '}
-            {serverInfo.stats.itemsCount} {tr(language, 'Items', 'सामान')} ·{' '}
-            {serverInfo.stats.customersCount} {tr(language, 'Customers', 'ग्राहक')}
-          </span>
-        )}
-      </div>
+            {isDesktopOffline && desktopBridge?.openBackupFolder && (
+              <button
+                type="button"
+                onClick={() => void desktopBridge.openBackupFolder?.()}
+                className="px-2.5 py-1 rounded-lg bg-green-700 hover:bg-green-800 text-white text-[11px] font-bold"
+              >
+                {tr(language, 'Open Backup Folder', 'ब्याकअप फोल्डर खोल्नुहोस्')}
+              </button>
+            )}
+
+            {serverInfo?.available && (
+              <span className="text-[11px] font-semibold opacity-90">
+                {tr(language, 'On Disk:', 'डिस्कमा:')}{' '}
+                {serverInfo.stats.billsCount} {tr(language, 'Bills', 'बिल')} ·{' '}
+                {serverInfo.stats.itemsCount} {tr(language, 'Items', 'सामान')} ·{' '}
+                {serverInfo.stats.customersCount} {tr(language, 'Customers', 'ग्राहक')}
+              </span>
+            )}
+          </div>
+        );
+      })()}
 
       {statusMsg && (
         <div
@@ -524,10 +594,21 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
         />
         <button
           type="submit"
-          className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs shrink-0"
+          disabled={checking}
+          className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-700 font-bold text-xs shrink-0"
         >
           {tr(language, 'Use Address', 'ठेगाना सेट गर्नुहोस्')}
         </button>
+        {serverUrlInput.trim() && (
+          <button
+            type="button"
+            onClick={() => void handleUseThisPc()}
+            disabled={checking}
+            className="min-h-[40px] px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-800 font-bold text-xs shrink-0"
+          >
+            {tr(language, 'Use This PC', 'यही PC प्रयोग')}
+          </button>
+        )}
       </form>
     </section>
   );

@@ -261,4 +261,49 @@ describe('Local Disk & Shop Wi-Fi Sync Router', () => {
     });
     expect(lanRes.headers.get('access-control-allow-origin')).toBe('http://192.168.1.55:3000');
   });
+
+  it('runs embedded desktop localSyncServer with zero external dependencies and allows Capacitor mobile & LAN origins', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kirana-electron-sync-'));
+    tempDirs.push(tmpDir);
+
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { startEmbeddedLocalSyncServer } = require('../../electron/localSyncServer.cjs');
+    const embedded = await startEmbeddedLocalSyncServer({
+      dataDir: tmpDir,
+      preferredPort: 0,
+    });
+
+    try {
+      const infoRes = await fetch(`${embedded.localUrl}/api/local-sync/info`, {
+        headers: { Origin: 'capacitor://localhost' },
+      });
+      expect(infoRes.status).toBe(200);
+      expect(infoRes.headers.get('access-control-allow-origin')).toBe('capacitor://localhost');
+      const infoJson = await infoRes.json();
+      expect(infoJson.available).toBe(true);
+      expect(infoJson.mode).toBe('desktop-embedded-lan');
+
+      const pinRes = await fetch(`${embedded.localUrl}/api/local-sync/setup-pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '1234' }),
+      });
+      expect(pinRes.status).toBe(201);
+      const { token } = await pinRes.json();
+
+      const pushRes = await fetch(`${embedded.localUrl}/api/local-sync/push`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(makePayload({ bills: [makeBill(1), makeBill(2)], lastBillSequence: 2 })),
+      });
+      expect(pushRes.status).toBe(200);
+      const pushed = await pushRes.json();
+      expect(pushed.stats.billsCount).toBe(2);
+    } finally {
+      await embedded.close();
+    }
+  });
 });

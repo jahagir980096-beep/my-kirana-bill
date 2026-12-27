@@ -76,6 +76,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isPrivateLanOrigin(origin: string): boolean {
+  if (origin === 'capacitor://localhost' || origin === 'ionic://localhost') return true;
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;

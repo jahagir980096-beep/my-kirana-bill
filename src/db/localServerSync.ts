@@ -96,10 +96,52 @@ export function setSavedSyncServerUrl(rawUrl: string): string {
   return normalized;
 }
 
-function buildApiUrl(pathSuffix: string, overrideBaseUrl?: string): string {
+let cachedDesktopSyncUrl: string | null = null;
+
+async function getElectronEmbeddedSyncUrl(): Promise<string> {
+  if (typeof window === 'undefined') return '';
+  const desktop = (
+    window as unknown as {
+      kiranaDesktop?: {
+        isDesktop?: boolean;
+        getSyncServerInfo?: () => Promise<{
+          ok?: boolean;
+          available?: boolean;
+          localUrl?: string | null;
+        }>;
+      };
+    }
+  ).kiranaDesktop;
+
+  if (!desktop?.isDesktop) return '';
+  if (cachedDesktopSyncUrl) return cachedDesktopSyncUrl;
+
+  if (desktop.getSyncServerInfo) {
+    try {
+      const res = await desktop.getSyncServerInfo();
+      if (res?.available && typeof res.localUrl === 'string' && res.localUrl) {
+        cachedDesktopSyncUrl = res.localUrl;
+        return cachedDesktopSyncUrl;
+      }
+    } catch {
+      // fall back below
+    }
+  }
+  return '';
+}
+
+async function resolveApiUrl(pathSuffix: string, overrideBaseUrl?: string): Promise<string> {
   const base =
     overrideBaseUrl !== undefined ? normalizeSyncServerUrl(overrideBaseUrl) : getSavedSyncServerUrl();
-  return `${base}/api/local-sync${pathSuffix}`;
+  if (base) {
+    return `${base}/api/local-sync${pathSuffix}`;
+  }
+  // When running from file:// inside Electron Desktop app, connect to embedded local sync server
+  const desktopUrl = await getElectronEmbeddedSyncUrl();
+  if (desktopUrl) {
+    return `${desktopUrl}/api/local-sync${pathSuffix}`;
+  }
+  return `/api/local-sync${pathSuffix}`;
 }
 
 export function isLocalSyncConnected(): boolean {
@@ -157,7 +199,7 @@ export async function checkLocalSyncServer(
   try {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 4500);
-    const res = await fetch(buildApiUrl('/info', overrideBaseUrl), {
+    const res = await fetch(await resolveApiUrl('/info', overrideBaseUrl), {
       method: 'GET',
       signal: controller.signal,
     });
@@ -191,6 +233,47 @@ export async function checkLocalSyncServer(
   }
 }
 
+/**
+ * Validates and tests a Shop PC Wi-Fi URL entered by the user.
+ * If no port was specified (e.g. "192.168.18.61" or "http://192.168.18.61"),
+ * automatically probes ":3000" as well before saving.
+ */
+export async function connectAndVerifySyncServer(rawInput: string): Promise<{
+  ok: boolean;
+  savedUrl: string;
+  info: LocalSyncServerInfo;
+}> {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    setSavedSyncServerUrl('');
+    logoutLocalSync();
+    const info = await checkLocalSyncServer('');
+    return { ok: info.available, savedUrl: '', info };
+  }
+
+  const normalized = normalizeSyncServerUrl(trimmed);
+  const parsed = new URL(normalized);
+  const candidates = [normalized];
+  if (!parsed.port && parsed.protocol === 'http:') {
+    candidates.unshift(`${parsed.protocol}//${parsed.hostname}:3000`);
+  }
+
+  for (const candidate of candidates) {
+    const info = await checkLocalSyncServer(candidate);
+    if (info.available) {
+      setSavedSyncServerUrl(candidate);
+      logoutLocalSync();
+      return { ok: true, savedUrl: candidate, info };
+    }
+  }
+
+  const fallbackUrl = candidates[0];
+  setSavedSyncServerUrl(fallbackUrl);
+  logoutLocalSync();
+  const failedInfo = await checkLocalSyncServer(fallbackUrl);
+  return { ok: failedInfo.available, savedUrl: fallbackUrl, info: failedInfo };
+}
+
 export async function setupShopSyncPin(
   pin: string,
   overrideBaseUrl?: string,
@@ -206,7 +289,7 @@ export async function setupShopSyncPin(
     };
   }
 
-  const res = await fetch(buildApiUrl('/setup-pin', overrideBaseUrl), {
+  const res = await fetch(await resolveApiUrl('/setup-pin', overrideBaseUrl), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pin: cleanPin }),
@@ -244,7 +327,7 @@ export async function loginShopSyncPin(
     };
   }
 
-  const res = await fetch(buildApiUrl('/login', overrideBaseUrl), {
+  const res = await fetch(await resolveApiUrl('/login', overrideBaseUrl), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pin: cleanPin }),
@@ -293,7 +376,7 @@ export async function syncNowWithLocalServer(
   const run = (async (): Promise<LocalSyncResult> => {
     try {
       const localJson = await exportBackupJson();
-      const res = await fetch(buildApiUrl('/push', overrideBaseUrl), {
+      const res = await fetch(await resolveApiUrl('/push', overrideBaseUrl), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 
 export const APP_ID = 'MY_KIRANA_BILL';
 export const APP_DISPLAY_NAME = 'MY KIRANA BILL';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 export const CREATOR_NAME = 'Jahagir';
 export const CREATOR_PHONE = '+9779800961009';
 export const CREATOR_PHONE_DIGITS = '9779800961009';

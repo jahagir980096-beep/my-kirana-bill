@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('kiranaDesktop', {
   silentPrint: (deviceName = '', paperSize = '58mm') =>
     ipcRenderer.invoke('kirana:silentPrint', { deviceName, paperSize }),
   getAppInfo: () => ipcRenderer.invoke('kirana:getAppInfo'),
+  getSyncServerInfo: () => ipcRenderer.invoke('kirana:getSyncServerInfo'),
   getUpdateStatus: () => ipcRenderer.invoke('kirana:getUpdateStatus'),
   selectZipUpdate: () => ipcRenderer.invoke('kirana:selectZipUpdate'),
   applyZipUpdate: (token) => ipcRenderer.invoke('kirana:applyZipUpdate', { token }),
@@ -16,6 +17,10 @@ contextBridge.exposeInMainWorld('kiranaDesktop', {
   selectExeUpdate: () => ipcRenderer.invoke('kirana:selectExeUpdate'),
   launchExeUpdate: (token) => ipcRenderer.invoke('kirana:launchExeUpdate', { token }),
   openBackupFolder: () => ipcRenderer.invoke('kirana:openBackupFolder'),
+  getBackupFolder: () => ipcRenderer.invoke('kirana:getBackupFolder'),
+  pickBackupFolder: () => ipcRenderer.invoke('kirana:pickBackupFolder'),
+  clearCustomBackupFolder: () => ipcRenderer.invoke('kirana:clearCustomBackupFolder'),
+  saveBackupFile: (payload) => ipcRenderer.invoke('kirana:saveBackupFile', payload),
   writeAutoBackup: (payload) => ipcRenderer.invoke('kirana:writeAutoBackup', payload),
   readAutoBackup: () => ipcRenderer.invoke('kirana:readAutoBackup'),
   onBeforeClose: (callback) => {

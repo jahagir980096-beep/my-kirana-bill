@@ -15,14 +15,44 @@ const MAX_ZIP_UNCOMPRESSED_BYTES = 80 * 1024 * 1024; // 80 MB safety cap
 // permanently across launches and updates.
 app.setName(APP_TITLE);
 
+const { startEmbeddedLocalSyncServer } = require('./localSyncServer.cjs');
+
 let mainWindow = null;
 let closeFlushCompleted = false;
 let closeFlushTimer = null;
+let embeddedSyncServer = null;
 
 // Only files explicitly picked by the user via native dialog may be installed/launched.
 const pendingUpdateTokens = new Map();
 
+function getBackupConfigPath() {
+  return path.join(app.getPath('userData'), 'backup-config.json');
+}
+
+function readCustomBackupDir() {
+  try {
+    const cfgPath = getBackupConfigPath();
+    if (!fs.existsSync(cfgPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (parsed && typeof parsed.customBackupDir === 'string' && parsed.customBackupDir.trim()) {
+      return parsed.customBackupDir.trim();
+    }
+  } catch {
+    // ignore malformed config and fall back to default directory
+  }
+  return null;
+}
+
 function getBackupDir() {
+  const custom = readCustomBackupDir();
+  if (custom) {
+    try {
+      fs.mkdirSync(custom, { recursive: true });
+      return custom;
+    } catch {
+      // fall back to default userData Backups folder if drive is disconnected
+    }
+  }
   const dir = path.join(app.getPath('userData'), 'Backups');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
@@ -478,8 +508,13 @@ function createMainWindow() {
     );
   }
 
+  // Ensure renderer beforeunload handlers can NEVER freeze or block clicking the Windows X button.
+  win.webContents.on('will-prevent-unload', (event) => {
+    event.preventDefault();
+  });
+
   // Intercept clicking the top-right X button so the renderer can flush an
-  // atomic offline backup to disk before the window actually closes.
+  // atomic offline backup to disk before the window closes cleanly.
   win.on('close', (event) => {
     if (closeFlushCompleted || win.isDestroyed()) {
       return;
@@ -488,14 +523,20 @@ function createMainWindow() {
     if (closeFlushTimer) {
       return;
     }
-    win.webContents.send('kirana:before-close');
+    try {
+      win.webContents.send('kirana:before-close');
+    } catch {
+      closeFlushCompleted = true;
+      win.destroy();
+      return;
+    }
     closeFlushTimer = setTimeout(() => {
       closeFlushTimer = null;
       closeFlushCompleted = true;
       if (!win.isDestroyed()) {
-        win.close();
+        win.destroy();
       }
-    }, 2500);
+    }, 2000);
   });
 
   win.on('closed', () => {
@@ -558,6 +599,19 @@ ipcMain.handle('kirana:silentPrint', async (event, options = {}) => {
       }
     );
   });
+});
+
+ipcMain.handle('kirana:getSyncServerInfo', () => {
+  if (!embeddedSyncServer) {
+    return { ok: false, available: false, localUrl: null, lanUrls: [], port: null };
+  }
+  return {
+    ok: true,
+    available: true,
+    localUrl: embeddedSyncServer.localUrl,
+    lanUrls: embeddedSyncServer.lanUrls,
+    port: embeddedSyncServer.port,
+  };
 });
 
 ipcMain.handle('kirana:getAppInfo', () => {
@@ -889,11 +943,101 @@ ipcMain.handle('kirana:openBackupFolder', async () => {
   try {
     const dir = getBackupDir();
     const errStr = await shell.openPath(dir);
-    return errStr ? { ok: false, error: errStr } : { ok: true };
+    return errStr ? { ok: false, error: errStr } : { ok: true, backupDir: dir };
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Could not open backup folder.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:getBackupFolder', () => {
+  const custom = readCustomBackupDir();
+  return {
+    folderPath: getBackupDir(),
+    isCustom: Boolean(custom),
+  };
+});
+
+ipcMain.handle('kirana:pickBackupFolder', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Select Auto-Backup Folder (e.g. D:\\KiranaBackup or Google Drive)',
+      defaultPath: getBackupDir(),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { cancelled: true };
+    }
+    const folderPath = result.filePaths[0];
+    fs.mkdirSync(folderPath, { recursive: true });
+    atomicWriteFile(
+      getBackupConfigPath(),
+      Buffer.from(JSON.stringify({ customBackupDir: folderPath, updatedAt: Date.now() }, null, 2), 'utf8'),
+    );
+    return { cancelled: false, folderPath };
+  } catch (err) {
+    return {
+      cancelled: false,
+      error: err instanceof Error ? err.message : 'Could not select backup folder.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:clearCustomBackupFolder', () => {
+  try {
+    const cfgPath = getBackupConfigPath();
+    if (fs.existsSync(cfgPath)) {
+      fs.unlinkSync(cfgPath);
+    }
+    return { ok: true, folderPath: getBackupDir() };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not reset backup folder.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:saveBackupFile', async (_event, payload = {}) => {
+  try {
+    const defaultFilename =
+      typeof payload.defaultFilename === 'string' && payload.defaultFilename.trim()
+        ? path.basename(payload.defaultFilename.trim())
+        : 'my-kirana-bill-backup.zip';
+    const ext = path.extname(defaultFilename).replace(/^\./, '').toLowerCase() || 'zip';
+    const filterName =
+      ext === 'json'
+        ? 'JSON Backup (*.json)'
+        : ext === 'xlsx'
+          ? 'Excel Workbook (*.xlsx)'
+          : 'ZIP Backup Archive (*.zip)';
+
+    const result = await dialog.showSaveDialog(mainWindow || undefined, {
+      title: 'Save MY KIRANA BILL Backup',
+      defaultPath: path.join(getBackupDir(), defaultFilename),
+      filters: [{ name: filterName, extensions: [ext] }],
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { ok: false, cancelled: true };
+    }
+
+    const rawBytes = payload.bytes;
+    if (!rawBytes || rawBytes.byteLength === 0) {
+      return { ok: false, error: 'Backup data was empty.' };
+    }
+    const buf = Buffer.from(
+      rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes),
+    );
+    atomicWriteFile(result.filePath, buf);
+    return { ok: true, cancelled: false, filePath: result.filePath };
+  } catch (err) {
+    return {
+      ok: false,
+      cancelled: false,
+      error: err instanceof Error ? err.message : 'Could not save backup file.',
     };
   }
 });
@@ -958,11 +1102,23 @@ ipcMain.on('kirana:backupFlushed', () => {
   }
   closeFlushCompleted = true;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.close();
+    mainWindow.destroy();
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  try {
+    const entryHtml = resolveAppEntryHtml();
+    const staticDir = entryHtml ? path.dirname(entryHtml) : undefined;
+    embeddedSyncServer = await startEmbeddedLocalSyncServer({
+      dataDir: path.join(app.getPath('userData'), 'shop-data'),
+      staticDir,
+      preferredPort: 3000,
+    });
+  } catch {
+    embeddedSyncServer = null;
+  }
+
   mainWindow = createMainWindow();
 
   app.on('activate', () => {
@@ -970,6 +1126,13 @@ app.whenReady().then(() => {
       mainWindow = createMainWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  if (embeddedSyncServer) {
+    void embeddedSyncServer.close();
+    embeddedSyncServer = null;
+  }
 });
 
 app.on('window-all-closed', () => {

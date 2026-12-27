@@ -72,7 +72,7 @@ jobs:
           npm run build
           npm run build:update-zip -- "${{ needs.meta.outputs.version }}"
 
-      - name: Sync Electron app version & build Windows EXE installers
+      - name: Sync Electron app version & build Windows Setup Installer EXE
         shell: pwsh
         working-directory: electron
         run: |
@@ -82,7 +82,6 @@ jobs:
           $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path $pkgPath -Encoding UTF8
           npm install
           npm run build:win
-          npm run build:win-portable
 
       - name: Upload Windows EXE & Offline Update artifacts
         uses: actions/upload-artifact@v4
@@ -177,8 +176,7 @@ jobs:
             ## MY KIRANA BILL ${{ needs.meta.outputs.tag }} — Public Release
 
             ### Downloads
-            - **Windows PC Installer (`.exe`)**: `My-Kirana-Bill-Setup-${{ needs.meta.outputs.version }}.exe` — One-click Windows installer with Desktop & Start Menu shortcuts.
-            - **Windows Portable (`.exe`)**: `My-Kirana-Bill-Portable-${{ needs.meta.outputs.version }}.exe` — Run directly without installation.
+            - **Windows PC Setup Installer (`.exe`)**: `My-Kirana-Bill-Setup-${{ needs.meta.outputs.version }}.exe` — Full Windows installation wizard (Next → Choose Folder → Install → Desktop & Start Menu shortcuts).
             - **Android Mobile App (`.apk`)**: `My-Kirana-Bill-${{ needs.meta.outputs.version }}.apk` — Offline Android POS with Bluetooth & LAN thermal printer support.
             - **Offline Software Update (`.zip`)**: `My-Kirana-Bill-Update-${{ needs.meta.outputs.version }}.zip` — SHA-256 verified update package for Settings → Offline App Update.
 

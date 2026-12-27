@@ -41,6 +41,14 @@ const MAX_ROLLING_SNAPSHOTS = 5;
 
 interface KiranaDesktopBackupBridge {
   isDesktop?: boolean;
+  openBackupFolder?: () => Promise<{ ok: boolean; backupDir?: string; error?: string }>;
+  getBackupFolder?: () => Promise<{ folderPath: string; isCustom: boolean }>;
+  pickBackupFolder?: () => Promise<{ cancelled: boolean; folderPath?: string; error?: string }>;
+  clearCustomBackupFolder?: () => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
+  saveBackupFile?: (payload: {
+    bytes: Uint8Array;
+    defaultFilename: string;
+  }) => Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; error?: string }>;
   writeAutoBackup?: (payload: { json: string; zipBytes?: Uint8Array }) => Promise<{
     ok: boolean;
     backupDir?: string;
@@ -174,10 +182,9 @@ export function isIframePickerError(err: unknown): boolean {
 }
 
 export function supportsFolderAutoBackup(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof (window as unknown as Record<string, unknown>).showDirectoryPicker === 'function'
-  );
+  if (typeof window === 'undefined') return false;
+  if (getDesktopBridge()?.pickBackupFolder) return true;
+  return typeof (window as unknown as Record<string, unknown>).showDirectoryPicker === 'function';
 }
 
 export interface FolderSyncInfo {
@@ -573,6 +580,30 @@ export async function buildBackupZipBundle(payload?: BackupPayload): Promise<{
 }
 
 export function triggerDownload(blob: Blob, filename: string): void {
+  const desktop = getDesktopBridge();
+  if (desktop?.saveBackupFile) {
+    void blob
+      .arrayBuffer()
+      .then((buf) =>
+        desktop.saveBackupFile!({
+          bytes: new Uint8Array(buf),
+          defaultFilename: filename,
+        }),
+      )
+      .catch(() => {
+        // Fallback to standard browser download if IPC save fails
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 15_000);
+      });
+    return;
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -580,7 +611,8 @@ export function triggerDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Delay revoking Blob URL so Electron/Safari/mobile download managers finish reading it
+  window.setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
 export async function exportDailySalesExcelFile(
@@ -1426,6 +1458,21 @@ export async function restoreEmergencyBackupIfNeeded(): Promise<AutoRestoreResul
 // ---------------------------------------------------------------------------
 
 export async function getSavedBackupFolder(): Promise<FolderSyncInfo | null> {
+  const desktop = getDesktopBridge();
+  if (desktop?.getBackupFolder) {
+    try {
+      const info = await desktop.getBackupFolder();
+      if (info?.folderPath) {
+        return {
+          folderName: info.folderPath,
+          linkedAt: Date.now(),
+          permission: 'granted',
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
   if (!supportsFolderAutoBackup()) return null;
   try {
     const db = await getSyncDb();
@@ -1448,6 +1495,27 @@ export async function getSavedBackupFolder(): Promise<FolderSyncInfo | null> {
 }
 
 export async function pickAndLinkBackupFolder(): Promise<FolderSyncInfo> {
+  const desktop = getDesktopBridge();
+  if (desktop?.pickBackupFolder) {
+    const res = await desktop.pickBackupFolder();
+    if (res.cancelled) {
+      const abort = new Error('Folder selection cancelled.');
+      abort.name = 'AbortError';
+      throw abort;
+    }
+    if (res.error || !res.folderPath) {
+      throw new Error(res.error || 'Could not select backup folder.');
+    }
+    await syncBackupToFolderNow('folder-linked');
+    const now = Date.now();
+    return {
+      folderName: res.folderPath,
+      linkedAt: now,
+      lastBackupAt: now,
+      permission: 'granted',
+    };
+  }
+
   if (!supportsFolderAutoBackup()) {
     throw new Error(
       'Automatic drive/folder sync requires Chrome or Edge on desktop. Use Download ZIP Backup on this device.',
@@ -1520,6 +1588,11 @@ export async function reconnectBackupFolderPermission(): Promise<FolderSyncInfo 
 }
 
 export async function clearSavedBackupFolder(): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop?.clearCustomBackupFolder) {
+    await desktop.clearCustomBackupFolder().catch(() => {});
+    return;
+  }
   const db = await getSyncDb();
   await db.delete('handles', 'backup_folder');
 }
@@ -1674,6 +1747,33 @@ export function scheduleAutoBackup(reason = 'change'): void {
  * missing bills/items safely into IndexedDB (NEVER deletes existing bills).
  */
 export async function autoRestoreFromSavedFolder(): Promise<AutoRestoreResult> {
+  const desktop = getDesktopBridge();
+  if (desktop?.readAutoBackup) {
+    try {
+      const [diskRes, folderRes] = await Promise.all([
+        desktop.readAutoBackup(),
+        desktop.getBackupFolder ? desktop.getBackupFolder() : Promise.resolve(null),
+      ]);
+      if (diskRes?.ok && diskRes.json) {
+        const res = await restoreBackupJson(diskRes.json, 'merge');
+        return {
+          restored: true,
+          source: 'folder',
+          folderName: folderRes?.folderPath || 'Desktop Backups',
+          ...res,
+        };
+      }
+    } catch (err) {
+      return {
+        restored: false,
+        itemsRestored: 0,
+        billsRestored: 0,
+        billsPreserved: 0,
+        error: err instanceof Error ? err.message : 'Could not restore from desktop backup folder.',
+      };
+    }
+  }
+
   if (!supportsFolderAutoBackup()) {
     return {
       restored: false,

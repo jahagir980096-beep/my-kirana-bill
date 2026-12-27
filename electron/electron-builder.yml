@@ -8,6 +8,7 @@ directories:
 files:
   - main.cjs
   - preload.cjs
+  - localSyncServer.cjs
   - package.json
   - from: ../dist
     to: dist
@@ -34,9 +35,10 @@ win:
   artifactName: My-Kirana-Bill-Setup-${version}.exe
 
 nsis:
-  oneClick: true
+  oneClick: false
   perMachine: false
-  allowElevation: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: My Kirana Bill

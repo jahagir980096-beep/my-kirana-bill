@@ -125,9 +125,15 @@ export function App() {
   // Automatic backup when closing app (clicking X), hiding tab, or periodic power-fail guard
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const hadPendingWrite = hasActiveBackupWrite();
       saveEmergencyBackupSync('beforeunload');
       void flushAutoBackupNow('beforeunload');
-      if (hasActiveBackupWrite()) {
+      // In Electron desktop, native win.on('close') already waits for backup flush;
+      // calling preventDefault() in beforeunload silently blocks Electron from closing on X!
+      const isElectronDesktop = Boolean(
+        (window as unknown as { kiranaDesktop?: { isDesktop?: boolean } }).kiranaDesktop?.isDesktop,
+      );
+      if (!isElectronDesktop && hadPendingWrite) {
         event.preventDefault();
         event.returnValue = '';
       }
