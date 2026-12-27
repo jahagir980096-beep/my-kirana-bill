@@ -1,4 +1,10 @@
-import type { Bill, BillLineItem, DailySalesSummary, UnitType } from '../types';
+import type {
+  Bill,
+  BillLineItem,
+  CustomerPayment,
+  DailySalesSummary,
+  UnitType,
+} from '../types';
 
 export interface QuickQuantityOption {
   labelEn: string;
@@ -113,7 +119,20 @@ export function getCompatibleUnits(rateUnit: UnitType): UnitType[] {
       return ['Piece'];
     case 'Packet':
       return ['Packet'];
+    case 'Box':
+      return ['Box', 'Piece'];
   }
+}
+
+/**
+ * Calculates the exact per-piece cost/rate from a Box/Carton price and pieces per box
+ * (e.g., 580 / 30 = 19.33).
+ */
+export function calculateBoxPieceRate(boxPrice: number, piecesPerBox: number): number {
+  if (!Number.isFinite(boxPrice) || !Number.isFinite(piecesPerBox) || boxPrice <= 0 || piecesPerBox <= 0) {
+    return 0;
+  }
+  return roundCurrency(boxPrice / piecesPerBox);
 }
 
 /**
@@ -157,6 +176,14 @@ export function getQuickQuantities(unit: UnitType): QuickQuantityOption[] {
         { labelEn: '3', labelNe: '३', quantity: 3, unit: 'Packet' },
         { labelEn: '5', labelNe: '५', quantity: 5, unit: 'Packet' },
         { labelEn: '10', labelNe: '१०', quantity: 10, unit: 'Packet' },
+      ];
+    case 'Box':
+      return [
+        { labelEn: '1 Box', labelNe: '१ बक्स', quantity: 1, unit: 'Box' },
+        { labelEn: '2 Box', labelNe: '२ बक्स', quantity: 2, unit: 'Box' },
+        { labelEn: '3 Box', labelNe: '३ बक्स', quantity: 3, unit: 'Box' },
+        { labelEn: '5 Box', labelNe: '५ बक्स', quantity: 5, unit: 'Box' },
+        { labelEn: '10 Box', labelNe: '१० बक्स', quantity: 10, unit: 'Box' },
       ];
   }
 }
@@ -232,7 +259,24 @@ export function calculateLineAmount(
   quantityUnit: UnitType,
   rate: number,
   rateUnit: UnitType,
+  piecesPerBox?: number,
 ): number {
+  if ((quantityUnit === 'Piece' && rateUnit === 'Box') || (quantityUnit === 'Box' && rateUnit === 'Piece')) {
+    const ppb = typeof piecesPerBox === 'number' && Number.isFinite(piecesPerBox) && piecesPerBox > 0
+      ? piecesPerBox
+      : 0;
+    if (ppb <= 0) {
+      throw new Error(`piecesPerBox is required to convert between ${quantityUnit} and ${rateUnit}`);
+    }
+    if (!Number.isFinite(quantity) || !Number.isFinite(rate) || quantity <= 0 || rate <= 0) {
+      return 0;
+    }
+    if (quantityUnit === 'Piece' && rateUnit === 'Box') {
+      return roundCurrency((quantity * rate) / ppb);
+    }
+    return roundCurrency(quantity * ppb * rate);
+  }
+
   const scaleDelta = getUnitConversionScaleDelta(quantityUnit, rateUnit);
 
   if (!Number.isFinite(quantity) || !Number.isFinite(rate) || quantity <= 0 || rate <= 0) {
@@ -252,6 +296,33 @@ export function calculateLineAmount(
 
   const paisa = roundScaledToMinorUnits({ digits: productDigits, scale: totalScale }, 2);
   return paisaToNumber(paisa);
+}
+
+/**
+ * Rounds a raw payable total to the nearest whole rupee using standard commercial
+ * half-up rounding (e.g. 250.35 -> 250 with roundOff -0.35; 250.50 -> 251 with roundOff +0.50).
+ * Guarantees: rawTotal + roundOff === roundedTotal exactly in paisa.
+ */
+export function computeRoundOff(rawTotal: number): {
+  rawTotal: number;
+  roundOff: number;
+  roundedTotal: number;
+} {
+  const rawPaisa = toPaisa(rawTotal);
+  if (rawPaisa <= 0n) {
+    return { rawTotal: 0, roundOff: 0, roundedTotal: 0 };
+  }
+  const rupees = rawPaisa / 100n;
+  const remPaisa = rawPaisa % 100n;
+  const roundedRupees = remPaisa >= 50n ? rupees + 1n : rupees;
+  const roundedPaisa = roundedRupees * 100n;
+  const roundOffPaisa = roundedPaisa - rawPaisa;
+
+  return {
+    rawTotal: paisaToNumber(rawPaisa),
+    roundOff: paisaToNumber(roundOffPaisa),
+    roundedTotal: paisaToNumber(roundedPaisa),
+  };
 }
 
 /**
@@ -301,6 +372,62 @@ export function calculateBillTotals(
 }
 
 /**
+ * Computes complete Nepal billing totals with optional VAT (default 13%) and
+ * optional whole-rupee Round Off using exact BigInt paisa math.
+ * Guarantees: subtotal - discount + vatAmount + roundOff === total exactly.
+ */
+export function calculateBillTotalsWithTax(
+  items: BillLineItem[],
+  discountValue: number = 0,
+  discountType: 'amount' | 'percent' = 'amount',
+  vatEnabled: boolean = false,
+  vatRate: number = 13,
+  roundToWhole: boolean = true,
+): {
+  subtotal: number;
+  discount: number;
+  taxableAmount: number;
+  vatEnabled: boolean;
+  vatRate: number;
+  vatAmount: number;
+  rawTotal: number;
+  roundOff: number;
+  total: number;
+} {
+  const base = calculateBillTotals(items, discountValue, discountType);
+  const taxablePaisa = toPaisa(base.total);
+
+  let vatPaisa = 0n;
+  const effectiveVatRate = vatEnabled && Number.isFinite(vatRate) && vatRate > 0 ? vatRate : 0;
+  if (vatEnabled && effectiveVatRate > 0 && taxablePaisa > 0n) {
+    const rateDec = parseDecimal(effectiveVatRate);
+    // taxable = taxablePaisa * 10^-2; rate factor = rateDec.digits * 10^-(rateDec.scale + 2)
+    vatPaisa = roundScaledToMinorUnits(
+      { digits: taxablePaisa * rateDec.digits, scale: 2 + rateDec.scale + 2 },
+      2,
+    );
+  }
+
+  const rawTotalPaisa = taxablePaisa + vatPaisa;
+  const rawTotal = paisaToNumber(rawTotalPaisa);
+  const rounded = roundToWhole
+    ? computeRoundOff(rawTotal)
+    : { rawTotal, roundOff: 0, roundedTotal: rawTotal };
+
+  return {
+    subtotal: base.subtotal,
+    discount: base.discount,
+    taxableAmount: paisaToNumber(taxablePaisa),
+    vatEnabled,
+    vatRate: effectiveVatRate,
+    vatAmount: paisaToNumber(vatPaisa),
+    rawTotal: rounded.rawTotal,
+    roundOff: rounded.roundOff,
+    total: rounded.roundedTotal,
+  };
+}
+
+/**
  * Computes the Daily Sales Summary for a specific local `YYYY-MM-DD` dateKey
  * across all payment methods using exact minor-unit accumulation.
  */
@@ -312,6 +439,7 @@ export function computeDailySalesSummary(bills: Bill[], dateKey: string): DailyS
   let qrSalesPaisa = 0n;
   let cardSalesPaisa = 0n;
   let otherSalesPaisa = 0n;
+  let creditSalesPaisa = 0n;
   let totalDiscountsPaisa = 0n;
 
   for (const bill of matchingBills) {
@@ -334,6 +462,9 @@ export function computeDailySalesSummary(bills: Bill[], dateKey: string): DailyS
       case 'OTHER':
         otherSalesPaisa += billTotalPaisa;
         break;
+      case 'CREDIT':
+        creditSalesPaisa += billTotalPaisa;
+        break;
     }
   }
 
@@ -345,7 +476,104 @@ export function computeDailySalesSummary(bills: Bill[], dateKey: string): DailyS
     qrSales: paisaToNumber(qrSalesPaisa),
     cardSales: paisaToNumber(cardSalesPaisa),
     otherSales: paisaToNumber(otherSalesPaisa),
+    creditSales: paisaToNumber(creditSalesPaisa),
     totalDiscounts: paisaToNumber(totalDiscountsPaisa),
     bills: matchingBills,
+  };
+}
+
+export interface CustomerLedgerSummary {
+  customerId: string;
+  totalPurchased: number;
+  totalCreditBilled: number;
+  totalPaidAtBilling: number;
+  totalPaymentsReceived: number;
+  totalPaid: number;
+  /** Positive = customer owes shop (बाँकी); Negative = advance (अग्रिम); 0 = clear */
+  balanceDue: number;
+  totalBills: number;
+  totalCreditBills: number;
+  totalItemsCount: number;
+  lastActivityAt: number;
+  bills: Bill[];
+  payments: CustomerPayment[];
+}
+
+/**
+ * Computes exact customer ledger totals using BigInt paisa math.
+ * - Non-credit bills linked to the customer are counted in totalPurchased and totalPaidAtBilling.
+ * - Credit bills count bill.total in totalPurchased, bill.paidAmount (default 0) in totalPaidAtBilling,
+ *   and remaining (total - paidAmount) increases balanceDue.
+ * - Subsequent CustomerPayment records reduce balanceDue.
+ */
+export function computeCustomerLedgerSummary(
+  customerId: string,
+  allBills: Bill[],
+  allPayments: CustomerPayment[],
+): CustomerLedgerSummary {
+  const customerBills = allBills
+    .filter((b) => b.customerId === customerId)
+    .sort((a, b) => b.createdAt - a.createdAt || b.billSequence - a.billSequence);
+
+  const customerPayments = allPayments
+    .filter((p) => p.customerId === customerId)
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+  let totalPurchasedPaisa = 0n;
+  let totalCreditBilledPaisa = 0n;
+  let totalPaidAtBillingPaisa = 0n;
+  let totalPaymentsReceivedPaisa = 0n;
+  let totalCreditBills = 0;
+  let totalItemsCount = 0;
+  let lastActivityAt = 0;
+
+  for (const bill of customerBills) {
+    const billTotalPaisa = toPaisa(bill.total);
+    totalPurchasedPaisa += billTotalPaisa;
+    totalItemsCount += bill.items.length;
+    if (bill.createdAt > lastActivityAt) {
+      lastActivityAt = bill.createdAt;
+    }
+
+    if (bill.paymentMethod === 'CREDIT') {
+      totalCreditBills += 1;
+      const paidNowPaisa =
+        typeof bill.paidAmount === 'number' && Number.isFinite(bill.paidAmount) && bill.paidAmount > 0
+          ? toPaisa(Math.min(bill.paidAmount, bill.total))
+          : 0n;
+      const creditDuePaisa = billTotalPaisa - paidNowPaisa;
+      totalPaidAtBillingPaisa += paidNowPaisa;
+      totalCreditBilledPaisa += creditDuePaisa;
+    } else {
+      totalPaidAtBillingPaisa += billTotalPaisa;
+    }
+  }
+
+  for (const payment of customerPayments) {
+    if (Number.isFinite(payment.amount) && payment.amount > 0) {
+      totalPaymentsReceivedPaisa += toPaisa(payment.amount);
+    }
+    if (payment.createdAt > lastActivityAt) {
+      lastActivityAt = payment.createdAt;
+    }
+  }
+
+  const totalPaidPaisa = totalPaidAtBillingPaisa + totalPaymentsReceivedPaisa;
+  const balanceDuePaisa = totalPurchasedPaisa - totalPaidPaisa;
+
+  return {
+    customerId,
+    totalPurchased: paisaToNumber(totalPurchasedPaisa),
+    totalCreditBilled: paisaToNumber(totalCreditBilledPaisa),
+    totalPaidAtBilling: paisaToNumber(totalPaidAtBillingPaisa),
+    totalPaymentsReceived: paisaToNumber(totalPaymentsReceivedPaisa),
+    totalPaid: paisaToNumber(totalPaidPaisa),
+    balanceDue: paisaToNumber(balanceDuePaisa),
+    totalBills: customerBills.length,
+    totalCreditBills,
+    totalItemsCount,
+    lastActivityAt,
+    bills: customerBills,
+    payments: customerPayments,
   };
 }

@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Bill, BillLineItem } from '../types';
 import {
   calculateBillTotals,
+  calculateBillTotalsWithTax,
+  calculateBoxPieceRate,
   calculateLineAmount,
   computeDailySalesSummary,
+  computeRoundOff,
   convertQuantityToRateUnit,
   getCompatibleUnits,
   getQuickQuantities,
@@ -15,9 +18,11 @@ import {
   formatNPR,
   formatQuantity,
   formatRs,
+  formatRsNe,
   formatTimeHHMM,
   formatUnitLabel,
   toLocalDateKey,
+  toNepaliDigits,
 } from '../utils/formatters';
 
 describe('Smart Weight Calculator & Currency Precision', () => {
@@ -301,5 +306,96 @@ describe('Smart Weight Calculator & Currency Precision', () => {
     expect(formatDateDDMMYYYY(localDate)).toBe('27-12-2026');
     expect(formatTimeHHMM(localDate)).toBe('05:30 PM');
     expect(toLocalDateKey(localDate)).toBe('2026-12-27');
+  });
+
+  it('rounds final payable totals to exact whole rupees with balanced Round Off', () => {
+    expect(computeRoundOff(250)).toEqual({ rawTotal: 250, roundOff: 0, roundedTotal: 250 });
+    expect(computeRoundOff(250.35)).toEqual({ rawTotal: 250.35, roundOff: -0.35, roundedTotal: 250 });
+    expect(computeRoundOff(250.49)).toEqual({ rawTotal: 250.49, roundOff: -0.49, roundedTotal: 250 });
+    expect(computeRoundOff(250.5)).toEqual({ rawTotal: 250.5, roundOff: 0.5, roundedTotal: 251 });
+    expect(computeRoundOff(250.75)).toEqual({ rawTotal: 250.75, roundOff: 0.25, roundedTotal: 251 });
+    expect(computeRoundOff(94.5)).toEqual({ rawTotal: 94.5, roundOff: 0.5, roundedTotal: 95 });
+    expect(computeRoundOff(0.3)).toEqual({ rawTotal: 0.3, roundOff: -0.3, roundedTotal: 0 });
+    expect(computeRoundOff(0)).toEqual({ rawTotal: 0, roundOff: 0, roundedTotal: 0 });
+  });
+
+  it('computes 13% VAT only when enabled and rounds payable total to whole rupees', () => {
+    const items: BillLineItem[] = [
+      {
+        id: 'v1',
+        nameEn: 'Rice',
+        nameNe: 'चामल',
+        quantity: 1,
+        quantityUnit: 'KG',
+        rate: 250,
+        rateUnit: 'KG',
+        amount: 250,
+      },
+    ];
+
+    // VAT OFF: 0 VAT, exact whole rupee
+    expect(calculateBillTotalsWithTax(items, 0, 'amount', false, 13, true)).toEqual({
+      subtotal: 250,
+      discount: 0,
+      taxableAmount: 250,
+      vatEnabled: false,
+      vatRate: 0,
+      vatAmount: 0,
+      rawTotal: 250,
+      roundOff: 0,
+      total: 250,
+    });
+
+    // VAT 13% ON: 250 * 13% = 32.50 -> rawTotal 282.50 -> roundOff +0.50 -> total 283
+    expect(calculateBillTotalsWithTax(items, 0, 'amount', true, 13, true)).toEqual({
+      subtotal: 250,
+      discount: 0,
+      taxableAmount: 250,
+      vatEnabled: true,
+      vatRate: 13,
+      vatAmount: 32.5,
+      rawTotal: 282.5,
+      roundOff: 0.5,
+      total: 283,
+    });
+
+    // Discount NPR 50 + 13% VAT: taxable 200, VAT 26, total 226
+    expect(calculateBillTotalsWithTax(items, 50, 'amount', true, 13, true)).toEqual({
+      subtotal: 250,
+      discount: 50,
+      taxableAmount: 200,
+      vatEnabled: true,
+      vatRate: 13,
+      vatAmount: 26,
+      rawTotal: 226,
+      roundOff: 0,
+      total: 226,
+    });
+  });
+
+  it('supports Box/Carton to Piece conversion, custom piece rate override, and Nepali numerals', () => {
+    // Rum Pum: 1 Box = 30 pieces at NPR 580 -> NPR 19.33 per piece
+    expect(getCompatibleUnits('Box')).toEqual(['Box', 'Piece']);
+    expect(calculateBoxPieceRate(580, 30)).toBe(19.33);
+    expect(calculateBoxPieceRate(600, 30)).toBe(20);
+    expect(calculateBoxPieceRate(580, 0)).toBe(0);
+
+    // Line amount conversion Box <-> Piece
+    expect(calculateLineAmount(1, 'Box', 580, 'Box', 30)).toBe(580);
+    expect(calculateLineAmount(1, 'Piece', 580, 'Box', 30)).toBe(19.33);
+    expect(calculateLineAmount(30, 'Piece', 580, 'Box', 30)).toBe(580);
+    expect(calculateLineAmount(30, 'Piece', 600, 'Box', 30)).toBe(600);
+
+    // Free piece selling price override (e.g. cost ~20, sold at 25/piece)
+    expect(calculateLineAmount(1, 'Piece', 25, 'Piece')).toBe(25);
+    expect(calculateLineAmount(3, 'Piece', 25, 'Piece')).toBe(75);
+
+    // Nepali numerals & currency formatting
+    expect(toNepaliDigits('0123456789')).toBe('०१२३४५६७८९');
+    expect(toNepaliDigits('Bill 0001: 27-12-2026 17:30')).toBe('Bill ०००१: २७-१२-२०२६ १७:३०');
+    expect(formatRsNe(105)).toBe('रु.१०५.००');
+    expect(formatRsNe(105, false)).toBe('रु.१०५');
+    expect(formatUnitLabel('Box', 'ne')).toBe('बक्स');
+    expect(formatUnitLabel('Piece', 'ne')).toBe('पिस');
   });
 });

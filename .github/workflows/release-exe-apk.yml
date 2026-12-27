@@ -1,0 +1,190 @@
+name: Build & Publish Public Release (EXE + APK)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.1 — leave blank to use package.json version)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Determine Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute version & tag
+        id: ver
+        shell: bash
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version || '1.0.0'")
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            RAW="${{ github.event.inputs.version }}"
+            VER="${RAW#v}"
+            TAG="v${VER}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+          else
+            VER="${PKG_VER}"
+            TAG="v${PKG_VER}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Release version: ${VER} (tag: ${TAG})"
+
+  build-windows-exe:
+    name: Build Windows EXE (Setup + Portable) & Update ZIP
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install web dependencies & build production bundle
+        shell: pwsh
+        run: |
+          npm install
+          npm run build
+          npm run build:update-zip -- "${{ needs.meta.outputs.version }}"
+
+      - name: Sync Electron app version & build Windows EXE installers
+        shell: pwsh
+        working-directory: electron
+        run: |
+          $pkgPath = "package.json"
+          $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
+          $pkg.version = "${{ needs.meta.outputs.version }}"
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content -Path $pkgPath -Encoding UTF8
+          npm install
+          npm run build:win
+          npm run build:win-portable
+
+      - name: Upload Windows EXE & Offline Update artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe-and-update
+          path: |
+            electron/release/*.exe
+            release-updates/My-Kirana-Bill-Update-*.zip
+            release-updates/My-Kirana-Bill-Update-*.zip.sha256
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build Android APK (Capacitor + Thermal Printer)
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install
+          npm run build
+
+      - name: Generate Android project & configure Thermal Printer plugin
+        run: |
+          rm -rf android
+          npx cap add android
+          node android-plugin/apply-android-config.mjs
+          npx cap sync android
+
+      - name: Build installable Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Stage versioned APK
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-apk/My-Kirana-Bill-${{ needs.meta.outputs.version }}.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release-apk/*.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Public Release
+    needs: [meta, build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows EXE & Update artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-exe-and-update
+          path: release-assets
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets
+
+      - name: List release assets
+        run: find release-assets -type f -exec ls -lh {} +
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: MY KIRANA BILL ${{ needs.meta.outputs.tag }} (Windows EXE + Android APK)
+          draft: false
+          prerelease: false
+          make_latest: true
+          body: |
+            ## MY KIRANA BILL ${{ needs.meta.outputs.tag }} — Public Release
+
+            ### Downloads
+            - **Windows PC Installer (`.exe`)**: `My-Kirana-Bill-Setup-${{ needs.meta.outputs.version }}.exe` — One-click Windows installer with Desktop & Start Menu shortcuts.
+            - **Windows Portable (`.exe`)**: `My-Kirana-Bill-Portable-${{ needs.meta.outputs.version }}.exe` — Run directly without installation.
+            - **Android Mobile App (`.apk`)**: `My-Kirana-Bill-${{ needs.meta.outputs.version }}.apk` — Offline Android POS with Bluetooth & LAN thermal printer support.
+            - **Offline Software Update (`.zip`)**: `My-Kirana-Bill-Update-${{ needs.meta.outputs.version }}.zip` — SHA-256 verified update package for Settings → Offline App Update.
+
+            *(All existing bills, customers, items, and shop settings are preserved safely during updates.)*
+          files: |
+            release-assets/**/*.exe
+            release-assets/**/*.apk
+            release-assets/**/*.zip
+            release-assets/**/*.sha256

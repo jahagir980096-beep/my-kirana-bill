@@ -1,12 +1,14 @@
 import React from 'react';
 import type { Bill, PaperSize, ShopSettings } from '../types';
 import {
-  formatDateDDMMYYYY,
   formatNPR,
   formatQuantity,
   formatRs,
-  formatTimeHHMM,
+  formatRsNe,
+  formatUnitLabel,
+  toNepaliDigits,
 } from '../utils/formatters';
+import { formatDualDateTime } from '../utils/nepaliDate';
 
 interface ReceiptViewProps {
   bill: Bill;
@@ -16,6 +18,14 @@ interface ReceiptViewProps {
   printable?: boolean;
   className?: string;
 }
+
+const PAYMENT_LABELS_NE: Record<Bill['paymentMethod'], string> = {
+  CASH: 'नगद',
+  QR: 'क्यूआर',
+  CARD: 'कार्ड',
+  CREDIT: 'बाँकी',
+  OTHER: 'अन्य',
+};
 
 function formatRateCompact(rate: number): string {
   const fixed = rate.toFixed(2);
@@ -51,6 +61,14 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
     const totalRP = splitRP(bill.total);
     const subRP = splitRP(bill.subtotal);
     const discRP = splitRP(bill.discount);
+    const hasVat = Boolean(bill.vatEnabled) && (bill.vatAmount ?? 0) >= 0;
+    const vatRate = bill.vatRate ?? 13;
+    const taxableRP = splitRP(bill.taxableAmount ?? Math.max(0, bill.subtotal - bill.discount));
+    const vatRP = splitRP(bill.vatAmount ?? 0);
+    const hasRoundOff = typeof bill.roundOff === 'number' && bill.roundOff !== 0;
+    const roundOffAbs = hasRoundOff ? Math.abs(bill.roundOff!) : 0;
+    const roundOffRP = splitRP(roundOffAbs);
+    const footerRowSpan = 3 + (hasVat ? 2 : 0) + (hasRoundOff ? 1 : 0);
     const rsNum = parseInt(totalRP.rs, 10) || 0;
     const psNum = parseInt(totalRP.ps, 10) || 0;
     const words = `Rupees ${toWordsInt(rsNum)}${psNum > 0 ? ` and ${toWordsInt(psNum)} Paisa` : ''} Only`;
@@ -61,6 +79,7 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
       settings.shopNameNe && settings.shopNameEn && settings.shopNameNe !== settings.shopNameEn
         ? settings.shopNameEn
         : '';
+    const dualDate = formatDualDateTime(bill.createdAt);
 
     return (
       <div
@@ -75,11 +94,13 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
           .join(' ')}
       >
         <div className="flex justify-between items-center gap-3 text-[11px] font-semibold mb-1.5 flex-wrap">
-          <span>फोन / Phone: {settings.phone || '—'}</span>
+          <span>
+            फोन / Phone: {settings.phone ? `${settings.phone} (${toNepaliDigits(settings.phone)})` : '—'}
+          </span>
           <span>
             {settings.panVatNumber
-              ? `PAN/VAT: ${settings.panVatNumber}`
-              : 'मुद्रा / Currency: NPR'}
+              ? `PAN/VAT / पान: ${settings.panVatNumber} (${toNepaliDigits(settings.panVatNumber)})`
+              : 'मुद्रा / Currency: NPR (रु.)'}
           </span>
         </div>
 
@@ -91,17 +112,31 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
           {settings.address && (
             <div className="text-xs text-gray-700 mt-0.5">{settings.address}</div>
           )}
+          {settings.addressNe && settings.addressNe !== settings.address && (
+            <div className="text-xs text-gray-700">{settings.addressNe}</div>
+          )}
+          {hasVat && (
+            <div className="inline-block mt-1 px-2.5 py-0.5 border border-gray-900 font-black text-[11px] uppercase tracking-wider">
+              कर बीजक / TAX INVOICE
+            </div>
+          )}
         </div>
 
-        <div className="flex justify-between items-center gap-3 mb-2 flex-wrap">
+        <div className="flex justify-between items-start gap-3 mb-2 flex-wrap">
           <span>
-            चलानी / बिल नं. (Bill No): <strong>{bill.billNumber}</strong>
+            चलानी / बिल नं. (Bill No):{' '}
+            <strong>
+              {bill.billNumber} / {toNepaliDigits(bill.billNumber)}
+            </strong>
           </span>
-          <span>
+          <span className="text-right" data-testid="receipt-date-dual">
             कारोबार मिति (Date):{' '}
             <strong>
-              {formatDateDDMMYYYY(bill.createdAt)} {formatTimeHHMM(bill.createdAt)}
+              {dualDate.lineEn} {dualDate.timeEn}
             </strong>
+            <div className="text-[11px] text-gray-700 font-semibold">
+              {dualDate.lineNe} {dualDate.timeNe}
+            </div>
           </span>
         </div>
 
@@ -111,9 +146,14 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             {Array.from({ length: 9 }, (_, i) => (
               <span
                 key={i}
-                className="w-6 h-6 inline-flex items-center justify-center border-r last:border-r-0 border-gray-900 font-extrabold text-xs"
+                className="w-6 h-7 inline-flex flex-col items-center justify-center border-r last:border-r-0 border-gray-900 font-extrabold text-[10px] leading-none"
               >
-                {panDigits[i] || ''}
+                <span>{panDigits[i] || ''}</span>
+                {panDigits[i] && (
+                  <span className="text-[9px] font-semibold text-gray-600">
+                    {toNepaliDigits(panDigits[i])}
+                  </span>
+                )}
               </span>
             ))}
           </div>
@@ -132,14 +172,23 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             ठेगाना / फोन (Address / Phone):
           </span>
           <span className="flex-1 border-b border-dotted border-gray-800 min-h-[18px] px-1 font-bold">
-            {bill.customerPhone || ''}
+            {[
+              bill.customerPhone
+                ? `${bill.customerPhone} (${toNepaliDigits(bill.customerPhone)})`
+                : '',
+              bill.customerPanVat
+                ? `PAN/VAT: ${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})`
+                : '',
+            ]
+              .filter(Boolean)
+              .join('  |  ')}
           </span>
         </div>
 
         <table className="w-full border-collapse border-2 border-gray-900 text-xs">
           <thead>
             <tr className="bg-gray-100">
-              <th rowSpan={2} className="border border-gray-800 px-1.5 py-1.5 w-11 text-center">
+              <th rowSpan={2} className="border border-gray-800 px-1.5 py-1.5 w-12 text-center">
                 क्र.सं.
                 <br />
                 <span className="font-normal text-[10px]">S.N.</span>
@@ -149,23 +198,23 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
                 <br />
                 <span className="font-normal text-[10px]">Particulars</span>
               </th>
-              <th rowSpan={2} className="border border-gray-800 px-1.5 py-1.5 w-24 text-center">
+              <th rowSpan={2} className="border border-gray-800 px-1.5 py-1.5 w-28 text-center">
                 परिमाण
                 <br />
                 <span className="font-normal text-[10px]">Qty / Wt.</span>
               </th>
-              <th rowSpan={2} className="border border-gray-800 px-1.5 py-1.5 w-24 text-center">
+              <th rowSpan={2} className="border border-gray-800 px-1.5 py-1.5 w-28 text-center">
                 दर
                 <br />
                 <span className="font-normal text-[10px]">Rate</span>
               </th>
-              <th colSpan={2} className="border border-gray-800 px-1.5 py-1 text-center w-32">
+              <th colSpan={2} className="border border-gray-800 px-1.5 py-1 text-center w-36">
                 जम्मा रकम / Amount
               </th>
             </tr>
             <tr className="bg-gray-100">
-              <th className="border border-gray-800 px-1.5 py-1 w-20 text-center">रु. (Rs.)</th>
-              <th className="border border-gray-800 px-1 py-1 w-12 text-center">पै. (Ps.)</th>
+              <th className="border border-gray-800 px-1.5 py-1 w-22 text-center">रु. (Rs.)</th>
+              <th className="border border-gray-800 px-1 py-1 w-14 text-center">पै. (Ps.)</th>
             </tr>
           </thead>
           <tbody>
@@ -174,25 +223,50 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
                 item.nameEn && item.nameNe && item.nameEn !== item.nameNe
                   ? `${item.nameEn} (${item.nameNe})`
                   : item.nameEn || item.nameNe;
-              const qtyLabel = formatQuantity(item.quantity, item.quantityUnit, 'en');
-              const rateLabel = `Rs.${formatRateCompact(item.rate)}/${item.rateUnit}`;
+              const qtyEn = formatQuantity(item.quantity, item.quantityUnit, 'en');
+              const qtyNe = toNepaliDigits(formatQuantity(item.quantity, item.quantityUnit, 'ne'));
+              const boxPiecesNote =
+                item.quantityUnit === 'Box' && item.piecesPerBox && item.piecesPerBox > 0
+                  ? {
+                      en: `(${item.quantity * item.piecesPerBox} pcs)`,
+                      ne: `(${toNepaliDigits(item.quantity * item.piecesPerBox)} पिस)`,
+                    }
+                  : null;
+              const rateCompact = formatRateCompact(item.rate);
+              const rateEn = `Rs.${rateCompact}/${item.rateUnit}`;
+              const rateNe = `रु.${toNepaliDigits(rateCompact)}/${formatUnitLabel(item.rateUnit, 'ne')}`;
               const rp = splitRP(item.amount);
               return (
                 <tr key={item.id}>
-                  <td className="border border-gray-800 px-1.5 py-1.5 text-center">{idx + 1}</td>
+                  <td className="border border-gray-800 px-1.5 py-1.5 text-center leading-tight">
+                    <div>{idx + 1}</div>
+                    <div className="text-[10px] text-gray-600">{toNepaliDigits(idx + 1)}</div>
+                  </td>
                   <td className="border border-gray-800 px-2 py-1.5 font-semibold">
                     {displayName}
                   </td>
-                  <td className="border border-gray-800 px-1.5 py-1.5 text-center whitespace-nowrap">
-                    {qtyLabel}
+                  <td className="border border-gray-800 px-1.5 py-1.5 text-center whitespace-nowrap leading-tight">
+                    <div>
+                      {qtyEn} {boxPiecesNote?.en ?? ''}
+                    </div>
+                    <div className="text-[10px] text-gray-600">
+                      {qtyNe} {boxPiecesNote?.ne ?? ''}
+                    </div>
                   </td>
-                  <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                    {rateLabel}
+                  <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap leading-tight">
+                    <div>{rateEn}</div>
+                    <div className="text-[10px] text-gray-600">{rateNe}</div>
                   </td>
-                  <td className="border border-gray-800 px-1.5 py-1.5 text-right font-bold whitespace-nowrap">
-                    {rp.rs}
+                  <td className="border border-gray-800 px-1.5 py-1.5 text-right font-bold whitespace-nowrap leading-tight">
+                    <div>{rp.rs}</div>
+                    <div className="text-[10px] font-semibold text-gray-600">
+                      {toNepaliDigits(rp.rs)}
+                    </div>
                   </td>
-                  <td className="border border-gray-800 px-1 py-1.5 text-center">{rp.ps}</td>
+                  <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                    <div>{rp.ps}</div>
+                    <div className="text-[10px] text-gray-600">{toNepaliDigits(rp.ps)}</div>
+                  </td>
                 </tr>
               );
             })}
@@ -209,48 +283,161 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             <tr>
               <td
                 colSpan={3}
-                rowSpan={3}
+                rowSpan={footerRowSpan}
                 className="border border-gray-800 p-2 align-top"
               >
                 <div className="font-bold">जम्मा रकम शब्दमा (In Words):</div>
-                <div className="mt-1.5 border-b border-dotted border-gray-600 pb-1 font-bold">
-                  {words}
+                <div className="mt-1 border-b border-dotted border-gray-600 pb-1 font-bold">
+                  <div>{words}</div>
+                  <div className="text-[11px] font-semibold text-gray-700 mt-0.5">
+                    जम्मा रकम: {formatRsNe(bill.total, !Number.isInteger(bill.total))} मात्र
+                  </div>
                 </div>
-                <div className="mt-2 text-[11px]">
-                  भुक्तानी (Payment): <strong>{bill.paymentMethod}</strong>
+                <div className="mt-2 text-[11px] space-y-0.5">
+                  <div>
+                    भुक्तानी (Payment):{' '}
+                    <strong>
+                      {bill.paymentMethod} / {PAYMENT_LABELS_NE[bill.paymentMethod]}
+                    </strong>
+                  </div>
+                  {bill.paymentMethod === 'CREDIT' && (
+                    <>
+                      {(bill.paidAmount ?? 0) > 0 && (
+                        <div>
+                          बुझाएको (Paid):{' '}
+                          <strong>
+                            {formatNPR(bill.paidAmount ?? 0)} ({formatRsNe(bill.paidAmount ?? 0)})
+                          </strong>
+                        </div>
+                      )}
+                      <div className="text-red-700 font-bold">
+                        बाँकी रकम (Due): {formatNPR(bill.dueAmount ?? bill.total)} (
+                        {formatRsNe(bill.dueAmount ?? bill.total)})
+                      </div>
+                    </>
+                  )}
+                  {bill.paymentMethod !== 'CREDIT' &&
+                    typeof bill.cashReceived === 'number' &&
+                    bill.cashReceived > 0 && (
+                      <>
+                        <div>
+                          दिएको (Given):{' '}
+                          <strong>
+                            {bill.receivedCurrency === 'INR' && bill.receivedInrAmount
+                              ? `₹${bill.receivedInrAmount} INR = ${formatNPR(bill.cashReceived)}`
+                              : formatNPR(bill.cashReceived)}
+                          </strong>
+                        </div>
+                        <div>
+                          फिर्ता (Return):{' '}
+                          <strong>{formatNPR(bill.changeReturned ?? 0)}</strong>
+                        </div>
+                      </>
+                    )}
                 </div>
               </td>
               <td className="border border-gray-800 px-2 py-1.5 text-right font-bold whitespace-nowrap">
-                कुल जम्मा
+                उप-जम्मा
                 <br />
                 <span className="font-normal text-[10px]">Subtotal</span>
               </td>
-              <td className="border border-gray-800 px-1.5 py-1.5 text-right font-bold whitespace-nowrap">
-                {subRP.rs}
+              <td className="border border-gray-800 px-1.5 py-1.5 text-right font-bold whitespace-nowrap leading-tight">
+                <div>{subRP.rs}</div>
+                <div className="text-[10px] font-semibold text-gray-600">
+                  {toNepaliDigits(subRP.rs)}
+                </div>
               </td>
-              <td className="border border-gray-800 px-1 py-1.5 text-center">{subRP.ps}</td>
+              <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                <div>{subRP.ps}</div>
+                <div className="text-[10px] text-gray-600">{toNepaliDigits(subRP.ps)}</div>
+              </td>
             </tr>
             <tr>
-              <td className="border border-gray-800 px-2 py-1.5 text-right font-bold whitespace-nowrap">
+              <td className="border border-gray-800 px-2 py-1.5 text-right font-bold whitespace-nowrap leading-tight">
                 {bill.discountType === 'percent' && bill.discountValue
-                  ? `${bill.discountValue}% छुट (Discount)`
-                  : 'छुट (Discount)'}
-              </td>
-              <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                {discRP.rs}
-              </td>
-              <td className="border border-gray-800 px-1 py-1.5 text-center">{discRP.ps}</td>
-            </tr>
-            <tr className="bg-gray-100 font-black">
-              <td className="border border-gray-800 px-2 py-1.5 text-right whitespace-nowrap">
-                जम्मा रकम
+                  ? `${bill.discountValue}% (${toNepaliDigits(bill.discountValue)}%) छुट`
+                  : 'छुट'}
                 <br />
-                <span className="text-[10px]">TOTAL (NPR)</span>
+                <span className="font-normal text-[10px]">Discount</span>
               </td>
-              <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                {totalRP.rs}
+              <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap leading-tight">
+                <div>{discRP.rs}</div>
+                <div className="text-[10px] text-gray-600">{toNepaliDigits(discRP.rs)}</div>
               </td>
-              <td className="border border-gray-800 px-1 py-1.5 text-center">{totalRP.ps}</td>
+              <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                <div>{discRP.ps}</div>
+                <div className="text-[10px] text-gray-600">{toNepaliDigits(discRP.ps)}</div>
+              </td>
+            </tr>
+            {hasVat && (
+              <>
+                <tr>
+                  <td className="border border-gray-800 px-2 py-1.5 text-right font-bold whitespace-nowrap leading-tight">
+                    करयोग्य रकम
+                    <br />
+                    <span className="font-normal text-[10px]">Taxable</span>
+                  </td>
+                  <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap leading-tight">
+                    <div>{taxableRP.rs}</div>
+                    <div className="text-[10px] text-gray-600">{toNepaliDigits(taxableRP.rs)}</div>
+                  </td>
+                  <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                    <div>{taxableRP.ps}</div>
+                    <div className="text-[10px] text-gray-600">{toNepaliDigits(taxableRP.ps)}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="border border-gray-800 px-2 py-1.5 text-right font-bold whitespace-nowrap leading-tight">
+                    {toNepaliDigits(vatRate)}% भ्याट
+                    <br />
+                    <span className="font-normal text-[10px]">{vatRate}% VAT</span>
+                  </td>
+                  <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap leading-tight">
+                    <div>{vatRP.rs}</div>
+                    <div className="text-[10px] text-gray-600">{toNepaliDigits(vatRP.rs)}</div>
+                  </td>
+                  <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                    <div>{vatRP.ps}</div>
+                    <div className="text-[10px] text-gray-600">{toNepaliDigits(vatRP.ps)}</div>
+                  </td>
+                </tr>
+              </>
+            )}
+            {hasRoundOff && (
+              <tr>
+                <td className="border border-gray-800 px-2 py-1.5 text-right font-bold whitespace-nowrap leading-tight">
+                  राउन्डिङ
+                  <br />
+                  <span className="font-normal text-[10px]">Round Off</span>
+                </td>
+                <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap leading-tight">
+                  <div>{bill.roundOff! > 0 ? `+${roundOffRP.rs}` : `-${roundOffRP.rs}`}</div>
+                  <div className="text-[10px] text-gray-600">
+                    {bill.roundOff! > 0
+                      ? `+${toNepaliDigits(roundOffRP.rs)}`
+                      : `-${toNepaliDigits(roundOffRP.rs)}`}
+                  </div>
+                </td>
+                <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                  <div>{roundOffRP.ps}</div>
+                  <div className="text-[10px] text-gray-600">{toNepaliDigits(roundOffRP.ps)}</div>
+                </td>
+              </tr>
+            )}
+            <tr className="bg-gray-100 font-black">
+              <td className="border border-gray-800 px-2 py-1.5 text-right whitespace-nowrap leading-tight">
+                कुल जम्मा
+                <br />
+                <span className="text-[10px]">TOTAL (NPR / रु.)</span>
+              </td>
+              <td className="border border-gray-800 px-1.5 py-1.5 text-right whitespace-nowrap leading-tight">
+                <div>{totalRP.rs}</div>
+                <div className="text-[11px]">{toNepaliDigits(totalRP.rs)}</div>
+              </td>
+              <td className="border border-gray-800 px-1 py-1.5 text-center leading-tight">
+                <div>{totalRP.ps}</div>
+                <div className="text-[11px]">{toNepaliDigits(totalRP.ps)}</div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -269,8 +456,9 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
     );
   }
 
-  const widthClass = effectivePaper === '80mm' ? 'max-w-[320px]' : 'max-w-[240px]';
+  const widthClass = effectivePaper === '80mm' ? 'max-w-[320px]' : 'max-w-[260px]';
   const fontSizeClass = effectivePaper === '80mm' ? 'text-xs' : 'text-[11px]';
+  const dualDate = formatDualDateTime(bill.createdAt);
 
   return (
     <div
@@ -299,36 +487,76 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
         {settings.address && (
           <div className="text-slate-700 break-words">{settings.address}</div>
         )}
+        {settings.addressNe && settings.addressNe !== settings.address && (
+          <div className="text-slate-700 break-words">{settings.addressNe}</div>
+        )}
         {settings.phone && (
-          <div className="text-slate-700">Tel: {settings.phone}</div>
+          <div className="text-slate-700">
+            <div>Tel: {settings.phone}</div>
+            <div className="text-[10px]">फोन: {toNepaliDigits(settings.phone)}</div>
+          </div>
         )}
         {settings.panVatNumber && (
-          <div className="text-slate-700">PAN/VAT: {settings.panVatNumber}</div>
+          <div className="text-slate-700">
+            <div>PAN/VAT: {settings.panVatNumber}</div>
+            <div className="text-[10px]">पान/भ्याट: {toNepaliDigits(settings.panVatNumber)}</div>
+          </div>
+        )}
+        {bill.vatEnabled && (
+          <div className="font-bold text-[10px] uppercase tracking-wider pt-0.5">
+            कर बीजक / TAX INVOICE
+          </div>
         )}
       </div>
 
       {/* Bill Metadata */}
       <div className="py-2 border-b border-dashed border-slate-400 space-y-0.5">
         <div className="flex justify-between gap-2">
-          <span className="font-semibold">Bill No:</span>
-          <span className="font-bold">{bill.billNumber}</span>
+          <span className="font-semibold">Bill No / बिल नं:</span>
+          <span className="font-bold text-right">
+            {bill.billNumber} / {toNepaliDigits(bill.billNumber)}
+          </span>
         </div>
-        <div className="flex justify-between gap-2">
-          <span>Date:</span>
-          <span>
-            {formatDateDDMMYYYY(bill.createdAt)} {formatTimeHHMM(bill.createdAt)}
+        <div className="flex justify-between gap-2" data-testid="receipt-date-dual">
+          <span>Date / मिति:</span>
+          <span className="text-right">
+            <div className="font-semibold">
+              {dualDate.bsEn} {dualDate.timeEn}
+            </div>
+            <div className="text-[10px] text-slate-700">
+              {dualDate.adEn}
+            </div>
+            <div className="text-[10px] text-slate-600">
+              {dualDate.lineNe} {dualDate.timeNe}
+            </div>
           </span>
         </div>
         {bill.customerName && (
           <div className="flex justify-between gap-2">
-            <span>Customer:</span>
+            <span>Customer / ग्राहक:</span>
             <span className="text-right break-words">{bill.customerName}</span>
           </div>
         )}
         {bill.customerPhone && (
           <div className="flex justify-between gap-2">
-            <span>Phone:</span>
-            <span>{bill.customerPhone}</span>
+            <span>Phone / फोन:</span>
+            <span className="text-right">
+              <div>{bill.customerPhone}</div>
+              <div className="text-[10px] text-slate-600">
+                {toNepaliDigits(bill.customerPhone)}
+              </div>
+            </span>
+          </div>
+        )}
+        {bill.customerPanVat && (
+          <div className="flex justify-between gap-2">
+            <span>Buyer PAN / पान:</span>
+            <span className="text-right">
+              <div>{bill.customerPanVat}</div>
+              <div className="text-[10px] text-slate-600">
+                {toNepaliDigits(bill.customerPanVat)}
+              </div>
+            </span>
           </div>
         )}
       </div>
@@ -340,9 +568,20 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             item.nameEn && item.nameNe && item.nameEn !== item.nameNe
               ? `${item.nameEn} (${item.nameNe})`
               : item.nameEn || item.nameNe;
-          const qtyLabel = formatQuantity(item.quantity, item.quantityUnit, 'en');
-          const rateLabel = `Rs.${formatRateCompact(item.rate)}/${item.rateUnit}`;
-          const amountLabel = formatRs(item.amount);
+          const qtyEn = formatQuantity(item.quantity, item.quantityUnit, 'en');
+          const qtyNe = toNepaliDigits(formatQuantity(item.quantity, item.quantityUnit, 'ne'));
+          const rateCompact = formatRateCompact(item.rate);
+          const rateEn = `Rs.${rateCompact}/${item.rateUnit}`;
+          const rateNe = `रु.${toNepaliDigits(rateCompact)}/${formatUnitLabel(item.rateUnit, 'ne')}`;
+          const amountEn = formatRs(item.amount);
+          const amountNe = formatRsNe(item.amount);
+          const boxNote =
+            item.quantityUnit === 'Box' && item.piecesPerBox && item.piecesPerBox > 0
+              ? {
+                  en: `(${item.quantity * item.piecesPerBox} pcs)`,
+                  ne: `(${toNepaliDigits(item.quantity * item.piecesPerBox)} पिस)`,
+                }
+              : null;
 
           return (
             <div key={item.id} className="space-y-0.5">
@@ -351,9 +590,15 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
               </div>
               <div className="flex justify-between gap-2 text-slate-800">
                 <span>
-                  {qtyLabel} × {rateLabel}
+                  {qtyEn} {boxNote?.en ?? ''} × {rateEn}
                 </span>
-                <span className="font-semibold whitespace-nowrap">= {amountLabel}</span>
+                <span className="font-semibold whitespace-nowrap">= {amountEn}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-[10px] text-slate-600">
+                <span>
+                  {qtyNe} {boxNote?.ne ?? ''} × {rateNe}
+                </span>
+                <span className="whitespace-nowrap">= {amountNe}</span>
               </div>
             </div>
           );
@@ -363,27 +608,133 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
       {/* Totals */}
       <div className="py-2 border-b border-dashed border-slate-400 space-y-1">
         <div className="flex justify-between gap-2">
-          <span>Subtotal:</span>
-          <span>{formatRs(bill.subtotal)}</span>
+          <span>Subtotal / उप-जम्मा:</span>
+          <span className="text-right">
+            <div>{formatRs(bill.subtotal)}</div>
+            <div className="text-[10px] text-slate-600">{formatRsNe(bill.subtotal)}</div>
+          </span>
         </div>
         <div className="flex justify-between gap-2">
           <span>
-            Discount
+            Discount / छुट
             {bill.discountType === 'percent' && bill.discountValue
-              ? ` (${bill.discountValue}%)`
+              ? ` (${bill.discountValue}% / ${toNepaliDigits(bill.discountValue)}%)`
               : ''}
             :
           </span>
-          <span>{formatRs(bill.discount)}</span>
+          <span className="text-right">
+            <div>{formatRs(bill.discount)}</div>
+            <div className="text-[10px] text-slate-600">{formatRsNe(bill.discount)}</div>
+          </span>
         </div>
+        {bill.vatEnabled && (
+          <>
+            <div className="flex justify-between gap-2">
+              <span>Taxable / करयोग्य:</span>
+              <span className="text-right">
+                <div>
+                  {formatRs(bill.taxableAmount ?? Math.max(0, bill.subtotal - bill.discount))}
+                </div>
+                <div className="text-[10px] text-slate-600">
+                  {formatRsNe(bill.taxableAmount ?? Math.max(0, bill.subtotal - bill.discount))}
+                </div>
+              </span>
+            </div>
+            <div className="flex justify-between gap-2 font-semibold">
+              <span>
+                VAT / भ्याट ({bill.vatRate ?? 13}% / {toNepaliDigits(bill.vatRate ?? 13)}%):
+              </span>
+              <span className="text-right">
+                <div>+{formatRs(bill.vatAmount ?? 0)}</div>
+                <div className="text-[10px] text-slate-600">
+                  +{formatRsNe(bill.vatAmount ?? 0)}
+                </div>
+              </span>
+            </div>
+          </>
+        )}
+        {typeof bill.roundOff === 'number' && bill.roundOff !== 0 && (
+          <div className="flex justify-between gap-2">
+            <span>Round Off / राउन्डिङ:</span>
+            <span className="text-right">
+              <div>
+                {bill.roundOff > 0 ? '+' : '-'}
+                {formatRs(Math.abs(bill.roundOff))}
+              </div>
+              <div className="text-[10px] text-slate-600">
+                {bill.roundOff > 0 ? '+' : '-'}
+                {formatRsNe(Math.abs(bill.roundOff))}
+              </div>
+            </span>
+          </div>
+        )}
         <div className="flex justify-between gap-2 pt-1 text-sm font-extrabold border-t border-dotted border-slate-300">
-          <span>TOTAL:</span>
-          <span>{formatNPR(bill.total)}</span>
+          <span>
+            TOTAL
+            <div className="text-[11px] font-bold">कुल जम्मा:</div>
+          </span>
+          <span className="text-right">
+            <div>{formatNPR(bill.total, false)}</div>
+            <div className="text-xs font-bold">
+              {formatRsNe(bill.total, !Number.isInteger(bill.total))}
+            </div>
+          </span>
         </div>
         <div className="flex justify-between gap-2 pt-0.5">
-          <span>Payment:</span>
-          <span className="font-bold">{bill.paymentMethod}</span>
+          <span>Payment / भुक्तानी:</span>
+          <span className="font-bold">
+            {bill.paymentMethod} / {PAYMENT_LABELS_NE[bill.paymentMethod]}
+          </span>
         </div>
+        {bill.paymentMethod === 'CREDIT' && (
+          <>
+            {(bill.paidAmount ?? 0) > 0 && (
+              <div className="flex justify-between gap-2">
+                <span>Paid / बुझाएको:</span>
+                <span className="text-right">
+                  <div>{formatRs(bill.paidAmount ?? 0)}</div>
+                  <div className="text-[10px] text-slate-600">
+                    {formatRsNe(bill.paidAmount ?? 0)}
+                  </div>
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between gap-2 font-extrabold">
+              <span>Due / बाँकी रकम:</span>
+              <span className="text-right">
+                <div>{formatRs(bill.dueAmount ?? bill.total)}</div>
+                <div className="text-[10px]">
+                  {formatRsNe(bill.dueAmount ?? bill.total)}
+                </div>
+              </span>
+            </div>
+          </>
+        )}
+        {bill.paymentMethod !== 'CREDIT' &&
+          typeof bill.cashReceived === 'number' &&
+          bill.cashReceived > 0 && (
+            <>
+              <div className="flex justify-between gap-2">
+                <span>Given / दिएको:</span>
+                <span className="text-right font-semibold">
+                  {bill.receivedCurrency === 'INR' && bill.receivedInrAmount ? (
+                    <>
+                      <div>₹{bill.receivedInrAmount} INR</div>
+                      <div className="text-[10px] text-slate-600">
+                        = {formatRs(bill.cashReceived)}
+                      </div>
+                    </>
+                  ) : (
+                    <div>{formatRs(bill.cashReceived)}</div>
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2 font-bold">
+                <span>Return / फिर्ता:</span>
+                <span>{formatRs(bill.changeReturned ?? 0)}</span>
+              </div>
+            </>
+          )}
       </div>
 
       {/* Footer */}

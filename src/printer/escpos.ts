@@ -6,6 +6,8 @@ import {
   getPaperCharWidth,
   getPaperPixelWidth,
 } from './receiptFormatter';
+import { formatDualDate } from '../utils/nepaliDate';
+import { toNepaliDigits } from '../utils/formatters';
 
 const ESC = 0x1b;
 const GS = 0x1d;
@@ -80,8 +82,12 @@ export function encodeEscPosTextReceipt(bill: Bill, settings: ShopSettings): Uin
   // Meta
   push(CMD_ALIGN_LEFT);
   push(encodeAsciiLine(divider));
+  const dualDate = formatDualDate(bill.createdAt);
   push(encodeAsciiLine(`Bill No: ${toAsciiSafe(bill.billNumber)}`));
-  push(encodeAsciiLine(`Date: ${formatReceiptDateTime(bill.createdAt)}`));
+  if (dualDate.bsEn) {
+    push(encodeAsciiLine(`Date BS: ${toAsciiSafe(dualDate.bsEn)}`));
+  }
+  push(encodeAsciiLine(`Date AD: ${formatReceiptDateTime(bill.createdAt)}`));
 
   const customerName = toAsciiSafe(bill.customerName || '');
   if (customerName) {
@@ -313,8 +319,16 @@ export async function renderReceiptToEscPosRaster(
     fontSize: bodySize,
     bold: true,
   });
+  const rasterDual = formatDualDate(bill.createdAt);
+  const rasterDateTime = formatReceiptDateTime(bill.createdAt);
+  const rasterTimeOnly = rasterDateTime.split(' ')[1] ?? '';
   specs.push({
-    text: `Date: ${formatReceiptDateTime(bill.createdAt)}`,
+    text: `Date: ${rasterDual.lineEn} ${rasterTimeOnly}`,
+    align: 'left',
+    fontSize: bodySize,
+  });
+  specs.push({
+    text: `मिति: ${rasterDual.lineNe} ${toNepaliDigits(rasterTimeOnly)}`,
     align: 'left',
     fontSize: bodySize,
   });

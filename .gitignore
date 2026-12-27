@@ -8,3 +8,4 @@ android/
 !.env.example
 electron/dist/
 electron/node_modules/
+shop-data/

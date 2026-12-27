@@ -8,6 +8,7 @@ const UNIT_LABELS_EN: Record<UnitType, string> = {
   ML: 'ML',
   Piece: 'Piece',
   Packet: 'Packet',
+  Box: 'Box',
 };
 
 const UNIT_LABELS_NE: Record<UnitType, string> = {
@@ -15,9 +16,29 @@ const UNIT_LABELS_NE: Record<UnitType, string> = {
   Gram: 'ग्राम',
   Liter: 'लिटर',
   ML: 'एमएल',
-  Piece: 'थान',
+  Piece: 'पिस',
   Packet: 'प्याकेट',
+  Box: 'बक्स',
 };
+
+const NEPALI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+
+/**
+ * Converts ASCII digits 0-9 into Nepali Devanagari digits ०-९ while preserving
+ * all punctuation, spaces, and letters.
+ */
+export function toNepaliDigits(value: string | number): string {
+  return String(value).replace(/[0-9]/g, (d) => NEPALI_DIGITS[Number(d)] ?? d);
+}
+
+/**
+ * Compact Nepali currency format with Devanagari numerals (e.g. "रु.२५.००").
+ */
+export function formatRsNe(amount: number, showDecimals: boolean = true): string {
+  const rounded = roundCurrency(amount);
+  const numStr = !showDecimals && Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(2);
+  return `रु.${toNepaliDigits(numStr)}`;
+}
 
 /**
  * Formats an amount in Nepalese Rupees (e.g. "NPR 105.00").

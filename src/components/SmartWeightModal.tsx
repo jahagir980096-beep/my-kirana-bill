@@ -3,6 +3,7 @@ import { Calculator, Check, X } from 'lucide-react';
 import type { BillLineItem, GroceryItem, UnitType } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  calculateBoxPieceRate,
   calculateLineAmount,
   getCompatibleUnits,
   getQuickQuantities,
@@ -33,12 +34,27 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
 
   const nameEn = existingLine?.nameEn ?? item?.nameEn ?? '';
   const nameNe = existingLine?.nameNe ?? item?.nameNe ?? '';
-  const rateUnit: UnitType = existingLine?.rateUnit ?? item?.unit ?? 'KG';
-  const compatibleUnits = useMemo(() => getCompatibleUnits(rateUnit), [rateUnit]);
-  const quickOptions = useMemo(() => getQuickQuantities(rateUnit), [rateUnit]);
+  const baseUnit: UnitType = existingLine?.rateUnit ?? item?.unit ?? 'KG';
+  const piecesPerBox = existingLine?.piecesPerBox ?? item?.piecesPerBox ?? 0;
+  const isBoxItem = (item?.unit === 'Box' || existingLine?.rateUnit === 'Box' || Boolean(existingLine?.piecesPerBox)) && piecesPerBox > 0;
+  const boxPrice = item?.unit === 'Box' ? item.price : (existingLine?.rateUnit === 'Box' ? existingLine.rate : 0);
+  const defaultPieceRate =
+    item?.piecePrice && item.piecePrice > 0
+      ? item.piecePrice
+      : boxPrice > 0 && piecesPerBox > 0
+        ? calculateBoxPieceRate(boxPrice, piecesPerBox)
+        : existingLine?.rate ?? 0;
+
+  const [activeRateUnit, setActiveRateUnit] = useState<UnitType>(
+    existingLine?.rateUnit ?? baseUnit,
+  );
+  const compatibleUnits = useMemo(
+    () => (isBoxItem ? (['Box', 'Piece'] as UnitType[]) : getCompatibleUnits(baseUnit)),
+    [isBoxItem, baseUnit],
+  );
 
   const [quantityUnit, setQuantityUnit] = useState<UnitType>(
-    existingLine?.quantityUnit ?? rateUnit,
+    existingLine?.quantityUnit ?? baseUnit,
   );
   const [quantityInput, setQuantityInput] = useState<string>(
     existingLine ? String(existingLine.quantity) : '1',
@@ -46,6 +62,20 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
   const [rateInput, setRateInput] = useState<string>(
     String(existingLine?.rate ?? item?.price ?? 0),
   );
+
+  const quickOptions = useMemo(() => {
+    if (isBoxItem && quantityUnit === 'Piece') {
+      const presets = [1, 2, 5, 10, 15];
+      if (!presets.includes(piecesPerBox)) presets.push(piecesPerBox);
+      return presets.sort((a, b) => a - b).map((qty) => ({
+        labelEn: qty === piecesPerBox ? `${qty} (1 Box)` : `${qty} pc`,
+        labelNe: qty === piecesPerBox ? `${qty} (१ बक्स)` : `${qty} पिस`,
+        quantity: qty,
+        unit: 'Piece' as UnitType,
+      }));
+    }
+    return getQuickQuantities(isBoxItem ? 'Box' : baseUnit);
+  }, [isBoxItem, quantityUnit, piecesPerBox, baseUnit]);
 
   const parsedQty = Number.parseFloat(quantityInput);
   const parsedRate = Number.parseFloat(rateInput);
@@ -55,22 +85,43 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
   const calculatedAmount = useMemo(() => {
     if (validQty <= 0 || validRate <= 0) return 0;
     try {
-      return calculateLineAmount(validQty, quantityUnit, validRate, rateUnit);
+      return calculateLineAmount(validQty, quantityUnit, validRate, activeRateUnit, piecesPerBox);
     } catch {
       return 0;
     }
-  }, [validQty, quantityUnit, validRate, rateUnit]);
+  }, [validQty, quantityUnit, validRate, activeRateUnit, piecesPerBox]);
 
   const title = formatItemTitle(nameEn, nameNe, language);
 
   const handleQuickTap = (qty: number, unit: UnitType) => {
     setQuantityUnit(unit);
     setQuantityInput(String(qty));
+    if (isBoxItem && unit === 'Box') {
+      setActiveRateUnit('Box');
+      if (boxPrice > 0) setRateInput(String(boxPrice));
+    } else if (isBoxItem && unit === 'Piece') {
+      setActiveRateUnit('Piece');
+      if (activeRateUnit !== 'Piece' && defaultPieceRate > 0) {
+        setRateInput(String(defaultPieceRate));
+      }
+    }
   };
 
   const handleUnitToggle = (nextUnit: UnitType) => {
     if (nextUnit === quantityUnit) return;
-    // Smartly convert current number if sensible, or keep clean UX
+    if (isBoxItem) {
+      setQuantityUnit(nextUnit);
+      setActiveRateUnit(nextUnit);
+      if (nextUnit === 'Box') {
+        if (boxPrice > 0) setRateInput(String(boxPrice));
+        setQuantityInput('1');
+      } else {
+        if (defaultPieceRate > 0) setRateInput(String(defaultPieceRate));
+        setQuantityInput('1');
+      }
+      return;
+    }
+    // Smartly convert current number for KG<->Gram or Liter<->ML
     if (Number.isFinite(parsedQty) && parsedQty > 0) {
       if ((quantityUnit === 'KG' && nextUnit === 'Gram') || (quantityUnit === 'Liter' && nextUnit === 'ML')) {
         const converted = Math.round(parsedQty * 1000 * 1000) / 1000;
@@ -95,7 +146,8 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
       quantity: validQty,
       quantityUnit,
       rate: validRate,
-      rateUnit,
+      rateUnit: activeRateUnit,
+      ...(isBoxItem && piecesPerBox > 0 ? { piecesPerBox } : {}),
       amount: calculatedAmount,
       isCustom: existingLine?.isCustom ?? false,
     };
@@ -137,12 +189,50 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-4 space-y-4 overflow-y-auto">
+          {/* Compatible Unit Toggle (Box / Piece or KG / Gram or Liter / ML) */}
+          {compatibleUnits.length > 1 && (
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                {isBoxItem
+                  ? tr(language, 'Sell Mode (Box / Piece)', 'बिक्री एकाइ (बक्स / पिस)')
+                  : tr(language, 'Quantity Unit', 'परिमाण एकाइ')}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {compatibleUnits.map((unit) => {
+                  const active = quantityUnit === unit;
+                  return (
+                    <button
+                      key={unit}
+                      type="button"
+                      data-testid={`unit-toggle-${unit}`}
+                      onClick={() => handleUnitToggle(unit)}
+                      className={`min-h-[46px] rounded-xl font-bold text-sm border-2 ${
+                        active
+                          ? 'bg-green-700 text-white border-green-700 shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-green-400'
+                      }`}
+                    >
+                      {formatUnitLabel(unit, language)} ({unit})
+                    </button>
+                  );
+                })}
+              </div>
+              {isBoxItem && boxPrice > 0 && (
+                <div className="mt-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  1 Box = {piecesPerBox} pcs • NPR {boxPrice} ÷ {piecesPerBox} ={' '}
+                  <strong>{formatNPR(calculateBoxPieceRate(boxPrice, piecesPerBox))}/pc</strong>{' '}
+                  {tr(language, '(You can edit sell rate below!)', '(तल बिक्री दर बदल्न सक्नुहुन्छ!)')}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Quick Quantity Buttons */}
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
               {tr(language, 'Quick Select', 'छिटो छनोट')}
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
               {quickOptions.map((opt) => {
                 const isSelected =
                   quantityUnit === opt.unit &&
@@ -165,34 +255,6 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
             </div>
           </div>
 
-          {/* Compatible Unit Toggle (e.g. KG / Gram or Liter / ML) */}
-          {compatibleUnits.length > 1 && (
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                {tr(language, 'Quantity Unit', 'परिमाण एकाइ')}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {compatibleUnits.map((unit) => {
-                  const active = quantityUnit === unit;
-                  return (
-                    <button
-                      key={unit}
-                      type="button"
-                      onClick={() => handleUnitToggle(unit)}
-                      className={`min-h-[46px] rounded-xl font-bold text-sm border-2 ${
-                        active
-                          ? 'bg-green-50 text-green-900 border-green-700'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      {formatUnitLabel(unit, language)} ({unit})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           {/* Manual Quantity & Rate Override Inputs */}
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -211,7 +273,7 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
                 min="0"
                 value={quantityInput}
                 onChange={(e) => setQuantityInput(e.target.value)}
-                placeholder="0.25"
+                placeholder="1"
                 className="w-full min-h-[50px] px-3.5 rounded-xl border-2 border-slate-300 focus:border-green-700 focus:outline-none text-lg font-bold text-slate-900 bg-white"
                 required
               />
@@ -224,8 +286,8 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
               >
                 {tr(
                   language,
-                  `Rate (NPR / ${rateUnit})`,
-                  `दर (रु / ${formatUnitLabel(rateUnit, 'ne')})`,
+                  `Sell Rate (NPR / ${activeRateUnit})`,
+                  `बिक्री दर (रु / ${formatUnitLabel(activeRateUnit, 'ne')})`,
                 )}
               </label>
               <input
@@ -250,9 +312,14 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
             </div>
             <div className="text-sm text-slate-700 font-medium">
               {validQty > 0
-                ? `${formatQuantity(validQty, quantityUnit, 'en')} × Rs.${validRate}/${rateUnit} = ${formatRs(calculatedAmount)}`
+                ? `${formatQuantity(validQty, quantityUnit, 'en')} × Rs.${validRate}/${activeRateUnit} = ${formatRs(calculatedAmount)}`
                 : tr(language, 'Enter a valid quantity and rate', 'मान्य परिमाण र दर प्रविष्ट गर्नुहोस्')}
             </div>
+            {isBoxItem && quantityUnit === 'Box' && validQty > 0 && (
+              <div className="text-xs font-semibold text-green-900">
+                = {Math.round(validQty * piecesPerBox)} {tr(language, 'pieces total', 'पिस जम्मा')}
+              </div>
+            )}
             <div
               data-testid="smart-calculated-amount"
               className="text-3xl font-extrabold text-green-800 tracking-tight pt-0.5"

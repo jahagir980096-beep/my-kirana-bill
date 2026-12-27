@@ -1,16 +1,67 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain } = require('electron');
+const zlib = require('node:zlib');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 
 const APP_TITLE = 'MY KIRANA BILL';
+const APP_ID = 'MY_KIRANA_BILL';
+const MAX_ZIP_ENTRIES = 1000;
+const MAX_ZIP_UNCOMPRESSED_BYTES = 80 * 1024 * 1024; // 80 MB safety cap
 
 // Keep userData directory stable so IndexedDB (my-kirana-bill-db) persists
 // permanently across launches and updates.
 app.setName(APP_TITLE);
 
 let mainWindow = null;
+let closeFlushCompleted = false;
+let closeFlushTimer = null;
+
+// Only files explicitly picked by the user via native dialog may be installed/launched.
+const pendingUpdateTokens = new Map();
+
+function getBackupDir() {
+  const dir = path.join(app.getPath('userData'), 'Backups');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getDailyBackupDir() {
+  const dir = path.join(getBackupDir(), 'daily');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function atomicWriteFile(filePath, dataBuffer) {
+  const tmpPath = `${filePath}.${Date.now()}.tmp`;
+  const fd = fs.openSync(tmpPath, 'w');
+  try {
+    fs.writeSync(fd, dataBuffer);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmpPath, filePath);
+}
+
+function pruneOldDailyBackups(dailyDir, maxFiles = 30) {
+  try {
+    const entries = fs
+      .readdirSync(dailyDir)
+      .filter((name) => name.endsWith('.zip'))
+      .sort();
+    while (entries.length > maxFiles) {
+      const oldest = entries.shift();
+      if (oldest) {
+        fs.unlinkSync(path.join(dailyDir, oldest));
+      }
+    }
+  } catch {
+    // non-fatal cleanup error
+  }
+}
 
 // Enforce single instance so double-clicking the desktop icon focuses the
 // already-open billing window instead of spawning duplicate windows.
@@ -28,7 +79,340 @@ if (!gotSingleInstanceLock) {
   });
 }
 
+function getUpdatesRootDir() {
+  const dir = path.join(app.getPath('userData'), 'app-updates');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getActiveUpdateMetaPath() {
+  return path.join(getUpdatesRootDir(), 'active-update.json');
+}
+
+function compareSemver(a, b) {
+  const clean = (v) =>
+    String(v || '0.0.0')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((part) => {
+        const n = Number.parseInt(part, 10);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      });
+  const pa = clean(a);
+  const pb = clean(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+function isValidSemver(v) {
+  return typeof v === 'string' && /^v?\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$/.test(v.trim());
+}
+
+function sha256Hex(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function validateZipEntryPath(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string') return null;
+  if (rawPath.includes('\0') || rawPath.includes('\\')) return null;
+  if (rawPath.startsWith('/') || /^[a-zA-Z]:/.test(rawPath)) return null;
+  const parts = rawPath.split('/');
+  const cleaned = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') return null;
+    cleaned.push(part);
+  }
+  if (cleaned.length === 0) return null;
+  return cleaned.join('/');
+}
+
+/**
+ * Zero-dependency ZIP Central Directory parser (supports STORE=0 and DEFLATE=8).
+ * Works safely inside packaged Electron ASAR archives with zip-slip & zip-bomb guards.
+ */
+function parseZipBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22) {
+    throw new Error('Corrupted or empty ZIP archive.');
+  }
+  const minOffset = Math.max(0, buffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= minOffset; i -= 1) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error('Invalid ZIP file (End of Central Directory not found).');
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const centralDirOffset = buffer.readUInt32LE(eocdOffset + 16);
+  if (totalEntries === 0xffff || centralDirOffset === 0xffffffff) {
+    throw new Error('ZIP64 archives are not supported for offline app updates.');
+  }
+  if (totalEntries > MAX_ZIP_ENTRIES) {
+    throw new Error(`ZIP contains too many entries (max ${MAX_ZIP_ENTRIES}).`);
+  }
+
+  const entries = new Map();
+  let cursor = centralDirOffset;
+  let totalUncompressed = 0;
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error('Corrupted ZIP Central Directory header.');
+    }
+    const flags = buffer.readUInt16LE(cursor + 8);
+    const method = buffer.readUInt16LE(cursor + 10);
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24);
+    const fileNameLength = buffer.readUInt16LE(cursor + 28);
+    const extraLength = buffer.readUInt16LE(cursor + 30);
+    const commentLength = buffer.readUInt16LE(cursor + 32);
+    const externalAttrs = buffer.readUInt32LE(cursor + 38);
+    const localHeaderOffset = buffer.readUInt32LE(cursor + 42);
+
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + fileNameLength;
+    if (nameEnd > buffer.length) {
+      throw new Error('Truncated ZIP entry filename.');
+    }
+    const rawName = buffer.slice(nameStart, nameEnd).toString('utf8');
+    cursor = nameEnd + extraLength + commentLength;
+
+    // Skip directories
+    if (rawName.endsWith('/')) continue;
+
+    // Reject encrypted entries
+    if ((flags & 0x1) !== 0) {
+      throw new Error(`Encrypted ZIP entry rejected: ${rawName}`);
+    }
+
+    // Reject Unix symlinks (mode 0120000 in upper 16 bits)
+    const unixMode = (externalAttrs >>> 16) & 0o170000;
+    if (unixMode === 0o120000) {
+      throw new Error(`Symlink entry rejected in ZIP: ${rawName}`);
+    }
+
+    const safeName = validateZipEntryPath(rawName);
+    if (!safeName) {
+      throw new Error(`Unsafe path rejected in ZIP: ${rawName}`);
+    }
+
+    if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`Corrupted local ZIP header for ${safeName}`);
+    }
+    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > buffer.length) {
+      throw new Error(`Truncated compressed data for ${safeName}`);
+    }
+
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error('ZIP update exceeds maximum allowed extracted size (80 MB).');
+    }
+
+    const rawSlice = buffer.subarray(dataStart, dataEnd);
+    let data;
+    if (method === 0) {
+      data = Buffer.from(rawSlice);
+    } else if (method === 8) {
+      data = zlib.inflateRawSync(rawSlice, { maxOutputLength: MAX_ZIP_UNCOMPRESSED_BYTES });
+    } else {
+      throw new Error(`Unsupported ZIP compression method (${method}) for ${safeName}`);
+    }
+
+    entries.set(safeName, data);
+  }
+
+  return { entries, totalUncompressedBytes: totalUncompressed };
+}
+
+function inspectZipBufferOnDisk(filePath, currentVersion) {
+  const fileName = path.basename(filePath);
+  const buffer = fs.readFileSync(filePath);
+  const sizeBytes = buffer.length;
+  const sha256 = sha256Hex(buffer);
+  const errors = [];
+
+  let entries = new Map();
+  let totalUncompressedBytes = 0;
+  try {
+    const parsed = parseZipBuffer(buffer);
+    entries = parsed.entries;
+    totalUncompressedBytes = parsed.totalUncompressedBytes;
+  } catch (err) {
+    return {
+      inspection: {
+        kind: 'zip',
+        valid: false,
+        fileName,
+        sizeBytes,
+        sha256,
+        currentVersion,
+        fileCount: 0,
+        totalUncompressedBytes: 0,
+        checksumVerified: false,
+        checksumCheckedCount: 0,
+        isBackupZip: false,
+        errors: [err instanceof Error ? err.message : 'Invalid ZIP file.'],
+      },
+      entries: null,
+      manifest: null,
+    };
+  }
+
+  const isBackupZip =
+    entries.has('backup.json') &&
+    !entries.has('update-manifest.json') &&
+    !entries.has('dist/update-manifest.json');
+  if (isBackupZip) {
+    errors.push(
+      'This ZIP is a Shop Data Backup (contains backup.json), not an App Update package. Use Restore Backup instead.',
+    );
+  }
+
+  const manifestBuf =
+    entries.get('update-manifest.json') ?? entries.get('dist/update-manifest.json');
+  let manifest = null;
+  if (!manifestBuf) {
+    if (!isBackupZip) {
+      errors.push('Missing update-manifest.json inside the ZIP package.');
+    }
+  } else {
+    try {
+      const parsed = JSON.parse(manifestBuf.toString('utf8'));
+      if (parsed.app !== APP_ID) {
+        errors.push(`Invalid update target app ("${String(parsed.app || '')}"). Expected "${APP_ID}".`);
+      } else if (!isValidSemver(parsed.version)) {
+        errors.push('Invalid or missing semantic version in update-manifest.json.');
+      } else {
+        manifest = parsed;
+      }
+    } catch {
+      errors.push('Could not parse update-manifest.json as valid JSON.');
+    }
+  }
+
+  const hasRootIndex = entries.has('index.html');
+  const hasDistIndex = entries.has('dist/index.html');
+  if (!hasRootIndex && !hasDistIndex && !isBackupZip) {
+    errors.push('Update ZIP must contain index.html (or dist/index.html).');
+  }
+
+  const prefix = hasDistIndex && !hasRootIndex ? 'dist/' : '';
+  let checksumCheckedCount = 0;
+  let checksumAllMatch = true;
+
+  if (manifest && manifest.files && typeof manifest.files === 'object') {
+    for (const [relPath, expectedHash] of Object.entries(manifest.files)) {
+      const safeRel = validateZipEntryPath(relPath);
+      if (!safeRel || typeof expectedHash !== 'string') {
+        checksumAllMatch = false;
+        errors.push(`Invalid checksum entry in manifest: ${relPath}`);
+        continue;
+      }
+      const targetBuf = entries.get(safeRel) ?? entries.get(`${prefix}${safeRel}`);
+      if (!targetBuf) {
+        checksumAllMatch = false;
+        errors.push(`Manifest file missing from ZIP: ${safeRel}`);
+        continue;
+      }
+      const actualHash = sha256Hex(targetBuf);
+      checksumCheckedCount += 1;
+      if (actualHash.toLowerCase() !== expectedHash.trim().toLowerCase()) {
+        checksumAllMatch = false;
+        errors.push(`SHA-256 mismatch detected for ${safeRel}.`);
+      }
+    }
+  }
+
+  if (manifest && manifest.minVersion && isValidSemver(manifest.minVersion)) {
+    if (compareSemver(currentVersion, manifest.minVersion) < 0) {
+      errors.push(
+        `Current version v${currentVersion} is older than required v${manifest.minVersion}. Install the latest EXE setup first.`,
+      );
+    }
+  }
+
+  let comparison;
+  if (manifest && manifest.version) {
+    const cmp = compareSemver(manifest.version, currentVersion);
+    comparison = cmp > 0 ? 'newer' : cmp < 0 ? 'older' : 'same';
+  }
+
+  return {
+    inspection: {
+      kind: 'zip',
+      valid: errors.length === 0 && Boolean(manifest),
+      fileName,
+      sizeBytes,
+      sha256,
+      currentVersion,
+      version: manifest ? manifest.version : undefined,
+      comparison,
+      releasedAt: manifest ? manifest.releasedAt : undefined,
+      releaseNotes: manifest ? manifest.releaseNotes : undefined,
+      fileCount: entries.size,
+      totalUncompressedBytes,
+      checksumVerified: checksumCheckedCount > 0 && checksumAllMatch,
+      checksumCheckedCount,
+      isBackupZip,
+      errors,
+    },
+    entries,
+    manifest,
+    prefix,
+  };
+}
+
+function getActiveUpdateMeta() {
+  try {
+    const metaPath = getActiveUpdateMetaPath();
+    if (!fs.existsSync(metaPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    if (!parsed || parsed.app !== APP_ID || !isValidSemver(parsed.version)) {
+      return null;
+    }
+    const currentIndex = path.join(getUpdatesRootDir(), 'current', 'index.html');
+    if (!fs.existsSync(currentIndex)) return null;
+    // If a newer EXE installer was installed, ignore the older ZIP patch.
+    if (compareSemver(app.getVersion(), parsed.version) > 0) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getEffectiveAppVersion() {
+  const active = getActiveUpdateMeta();
+  return active ? active.version : app.getVersion();
+}
+
 function resolveAppEntryHtml() {
+  const active = getActiveUpdateMeta();
+  if (active) {
+    const updatedEntry = path.join(getUpdatesRootDir(), 'current', 'index.html');
+    if (fs.existsSync(updatedEntry)) {
+      return updatedEntry;
+    }
+  }
+
   const candidates = [
     path.join(__dirname, 'dist', 'index.html'),
     path.join(__dirname, '..', 'dist', 'index.html'),
@@ -94,7 +478,31 @@ function createMainWindow() {
     );
   }
 
+  // Intercept clicking the top-right X button so the renderer can flush an
+  // atomic offline backup to disk before the window actually closes.
+  win.on('close', (event) => {
+    if (closeFlushCompleted || win.isDestroyed()) {
+      return;
+    }
+    event.preventDefault();
+    if (closeFlushTimer) {
+      return;
+    }
+    win.webContents.send('kirana:before-close');
+    closeFlushTimer = setTimeout(() => {
+      closeFlushTimer = null;
+      closeFlushCompleted = true;
+      if (!win.isDestroyed()) {
+        win.close();
+      }
+    }, 2500);
+  });
+
   win.on('closed', () => {
+    if (closeFlushTimer) {
+      clearTimeout(closeFlushTimer);
+      closeFlushTimer = null;
+    }
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -152,12 +560,407 @@ ipcMain.handle('kirana:silentPrint', async (event, options = {}) => {
   });
 });
 
-ipcMain.handle('kirana:getAppInfo', () => ({
-  appName: APP_TITLE,
-  version: app.getVersion(),
-  platform: process.platform,
-  userDataPath: app.getPath('userData'),
-}));
+ipcMain.handle('kirana:getAppInfo', () => {
+  const active = getActiveUpdateMeta();
+  return {
+    appName: APP_TITLE,
+    version: active ? active.version : app.getVersion(),
+    baseVersion: app.getVersion(),
+    updateApplied: Boolean(active),
+    platform: process.platform,
+    userDataPath: app.getPath('userData'),
+    backupDir: getBackupDir(),
+  };
+});
+
+ipcMain.handle('kirana:getUpdateStatus', () => {
+  const active = getActiveUpdateMeta();
+  const prevIndex = path.join(getUpdatesRootDir(), 'previous', 'index.html');
+  const canRollback = Boolean(active) || fs.existsSync(prevIndex);
+  return {
+    isDesktop: true,
+    appVersion: getEffectiveAppVersion(),
+    baseVersion: app.getVersion(),
+    updateApplied: Boolean(active),
+    activeUpdate: active
+      ? {
+          version: active.version,
+          installedAt: active.installedAt,
+          sha256: active.sha256,
+          releaseNotes: active.releaseNotes,
+          previousVersion: active.previousVersion,
+        }
+      : null,
+    canRollback,
+    backupDir: getBackupDir(),
+  };
+});
+
+ipcMain.handle('kirana:selectZipUpdate', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Select Offline ZIP Update Package',
+      properties: ['openFile'],
+      filters: [{ name: 'ZIP Update Package', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { cancelled: true };
+    }
+    const filePath = result.filePaths[0];
+    const currentVersion = getEffectiveAppVersion();
+    const { inspection } = inspectZipBufferOnDisk(filePath, currentVersion);
+    if (inspection.valid) {
+      const token = crypto.randomBytes(16).toString('hex');
+      pendingUpdateTokens.set(token, { kind: 'zip', filePath, sha256: inspection.sha256 });
+      inspection.desktopToken = token;
+    }
+    return { cancelled: false, inspection };
+  } catch (err) {
+    return {
+      cancelled: false,
+      error: err instanceof Error ? err.message : 'Could not inspect ZIP update file.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:applyZipUpdate', async (_event, payload = {}) => {
+  const token = typeof payload.token === 'string' ? payload.token : '';
+  const pending = pendingUpdateTokens.get(token);
+  if (!pending || pending.kind !== 'zip') {
+    return { ok: false, error: 'Update verification expired. Please select the ZIP file again.' };
+  }
+  pendingUpdateTokens.delete(token);
+
+  let stagingDir = null;
+  try {
+    const currentVersion = getEffectiveAppVersion();
+    const { inspection, entries, manifest, prefix } = inspectZipBufferOnDisk(
+      pending.filePath,
+      currentVersion,
+    );
+    if (!inspection.valid || !entries || !manifest) {
+      return {
+        ok: false,
+        error: inspection.errors[0] || 'ZIP update verification failed.',
+      };
+    }
+    if (inspection.sha256 !== pending.sha256) {
+      return {
+        ok: false,
+        error: 'ZIP file changed on disk after verification. Aborting for safety.',
+      };
+    }
+
+    const updatesRoot = getUpdatesRootDir();
+    stagingDir = path.join(updatesRoot, `staging-${Date.now()}`);
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const stagingResolved = path.resolve(stagingDir);
+
+    for (const [entryPath, data] of entries.entries()) {
+      const relative = prefix && entryPath.startsWith(prefix)
+        ? entryPath.slice(prefix.length)
+        : entryPath;
+      const safeRel = validateZipEntryPath(relative);
+      if (!safeRel) continue;
+      if (safeRel === 'update-manifest.json') continue;
+
+      const destPath = path.resolve(stagingResolved, safeRel);
+      if (!destPath.startsWith(stagingResolved + path.sep)) {
+        throw new Error(`Unsafe target path blocked: ${safeRel}`);
+      }
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      fs.writeFileSync(destPath, data);
+    }
+
+    if (!fs.existsSync(path.join(stagingResolved, 'index.html'))) {
+      throw new Error('Extracted update is missing index.html.');
+    }
+
+    const currentDir = path.join(updatesRoot, 'current');
+    const previousDir = path.join(updatesRoot, 'previous');
+    const prevMeta = getActiveUpdateMeta();
+
+    if (fs.existsSync(currentDir)) {
+      fs.rmSync(previousDir, { recursive: true, force: true });
+      fs.renameSync(currentDir, previousDir);
+    }
+    fs.renameSync(stagingResolved, currentDir);
+    stagingDir = null;
+
+    const meta = {
+      app: APP_ID,
+      version: manifest.version,
+      previousVersion: prevMeta ? prevMeta.version : app.getVersion(),
+      installedAt: Date.now(),
+      sha256: inspection.sha256,
+      releaseNotes: manifest.releaseNotes || '',
+    };
+    atomicWriteFile(getActiveUpdateMetaPath(), Buffer.from(JSON.stringify(meta, null, 2), 'utf8'));
+
+    // Relaunch cleanly into the newly installed version after sending response.
+    setTimeout(() => {
+      closeFlushCompleted = true;
+      app.relaunch();
+      app.exit(0);
+    }, 600);
+
+    return { ok: true, version: manifest.version };
+  } catch (err) {
+    if (stagingDir && fs.existsSync(stagingDir)) {
+      try {
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        // non-fatal cleanup
+      }
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to install offline ZIP update.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:rollbackAppUpdate', async () => {
+  try {
+    const updatesRoot = getUpdatesRootDir();
+    const currentDir = path.join(updatesRoot, 'current');
+    const previousDir = path.join(updatesRoot, 'previous');
+    const metaPath = getActiveUpdateMetaPath();
+    const prevMeta = getActiveUpdateMeta();
+
+    if (fs.existsSync(previousDir) && fs.existsSync(path.join(previousDir, 'index.html'))) {
+      fs.rmSync(currentDir, { recursive: true, force: true });
+      fs.renameSync(previousDir, currentDir);
+      const rolledVersion = prevMeta?.previousVersion || app.getVersion();
+      atomicWriteFile(
+        metaPath,
+        Buffer.from(
+          JSON.stringify(
+            {
+              app: APP_ID,
+              version: rolledVersion,
+              previousVersion: app.getVersion(),
+              installedAt: Date.now(),
+              releaseNotes: 'Rolled back to previous version.',
+            },
+            null,
+            2,
+          ),
+          'utf8',
+        ),
+      );
+      setTimeout(() => {
+        closeFlushCompleted = true;
+        app.relaunch();
+        app.exit(0);
+      }, 600);
+      return { ok: true, revertedTo: rolledVersion };
+    }
+
+    // No previous ZIP patch: revert completely to bundled EXE build
+    fs.rmSync(currentDir, { recursive: true, force: true });
+    if (fs.existsSync(metaPath)) {
+      fs.unlinkSync(metaPath);
+    }
+    setTimeout(() => {
+      closeFlushCompleted = true;
+      app.relaunch();
+      app.exit(0);
+    }, 600);
+    return { ok: true, revertedTo: app.getVersion() };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Rollback failed.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:selectExeUpdate', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Select Windows EXE Update Installer',
+      properties: ['openFile'],
+      filters: [{ name: 'Windows Installer (.exe)', extensions: ['exe'] }],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { cancelled: true };
+    }
+    const filePath = result.filePaths[0];
+    const fileName = path.basename(filePath);
+    const stat = fs.statSync(filePath);
+    const errors = [];
+
+    if (!fileName.toLowerCase().endsWith('.exe')) {
+      errors.push('Selected file must have a .exe extension.');
+    }
+    if (stat.size < 64) {
+      errors.push('File is too small to be a valid Windows .exe installer.');
+    }
+
+    // Read PE header ("MZ") and compute SHA-256 via stream to stay memory-safe on large installers
+    const headerBuf = Buffer.alloc(2);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      fs.readSync(fd, headerBuf, 0, 2, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const peHeaderValid = headerBuf[0] === 0x4d && headerBuf[1] === 0x5a;
+    if (!peHeaderValid) {
+      errors.push('Invalid Windows executable header (missing MZ signature).');
+    }
+
+    const hash = crypto.createHash('sha256');
+    await new Promise((resolve, reject) => {
+      const stream = fs.createReadStream(filePath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', resolve);
+      stream.on('error', reject);
+    });
+    const sha256 = hash.digest('hex');
+
+    const currentVersion = getEffectiveAppVersion();
+    const verMatch = fileName.match(/v?(\d+\.\d+\.\d+)/i);
+    const detectedVersion = verMatch ? verMatch[1] : undefined;
+    let comparison;
+    if (detectedVersion) {
+      const cmp = compareSemver(detectedVersion, currentVersion);
+      comparison = cmp > 0 ? 'newer' : cmp < 0 ? 'older' : 'same';
+    }
+
+    const inspection = {
+      kind: 'exe',
+      valid: errors.length === 0 && peHeaderValid,
+      fileName,
+      sizeBytes: stat.size,
+      sha256,
+      peHeaderValid,
+      currentVersion,
+      detectedVersion,
+      comparison,
+      errors,
+    };
+
+    if (inspection.valid) {
+      const token = crypto.randomBytes(16).toString('hex');
+      pendingUpdateTokens.set(token, { kind: 'exe', filePath, sha256 });
+      inspection.desktopToken = token;
+    }
+    return { cancelled: false, inspection };
+  } catch (err) {
+    return {
+      cancelled: false,
+      error: err instanceof Error ? err.message : 'Could not inspect EXE installer.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:launchExeUpdate', async (_event, payload = {}) => {
+  const token = typeof payload.token === 'string' ? payload.token : '';
+  const pending = pendingUpdateTokens.get(token);
+  if (!pending || pending.kind !== 'exe') {
+    return { ok: false, error: 'Installer verification expired. Please select the .exe file again.' };
+  }
+  pendingUpdateTokens.delete(token);
+
+  try {
+    if (!fs.existsSync(pending.filePath) || !pending.filePath.toLowerCase().endsWith('.exe')) {
+      return { ok: false, error: 'Verified installer file is no longer accessible.' };
+    }
+    const openError = await shell.openPath(pending.filePath);
+    if (openError) {
+      return { ok: false, error: `Windows could not launch installer: ${openError}` };
+    }
+    setTimeout(() => {
+      closeFlushCompleted = true;
+      app.quit();
+    }, 600);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to launch EXE installer.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:openBackupFolder', async () => {
+  try {
+    const dir = getBackupDir();
+    const errStr = await shell.openPath(dir);
+    return errStr ? { ok: false, error: errStr } : { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not open backup folder.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:writeAutoBackup', async (_event, payload = {}) => {
+  try {
+    const backupDir = getBackupDir();
+    const dailyDir = getDailyBackupDir();
+    const savedAt = Date.now();
+    const jsonString = typeof payload.json === 'string' ? payload.json : null;
+    const zipBytes = payload.zipBytes;
+
+    if (jsonString) {
+      const jsonPath = path.join(backupDir, 'latest-backup.json');
+      atomicWriteFile(jsonPath, Buffer.from(jsonString, 'utf8'));
+    }
+
+    if (zipBytes && zipBytes.byteLength > 0) {
+      const buf = Buffer.from(
+        zipBytes instanceof Uint8Array ? zipBytes : new Uint8Array(zipBytes),
+      );
+      const zipPath = path.join(backupDir, 'my-kirana-bill-auto-backup.zip');
+      atomicWriteFile(zipPath, buf);
+
+      const now = new Date(savedAt);
+      const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const dailyZipPath = path.join(dailyDir, `auto-backup-${dateStamp}.zip`);
+      atomicWriteFile(dailyZipPath, buf);
+      pruneOldDailyBackups(dailyDir, 30);
+    }
+
+    return { ok: true, backupDir, savedAt };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Disk auto-backup failed',
+    };
+  }
+});
+
+ipcMain.handle('kirana:readAutoBackup', async () => {
+  try {
+    const jsonPath = path.join(getBackupDir(), 'latest-backup.json');
+    if (!fs.existsSync(jsonPath)) {
+      return { ok: true, json: null };
+    }
+    const json = fs.readFileSync(jsonPath, 'utf8');
+    return { ok: true, json };
+  } catch (err) {
+    return {
+      ok: false,
+      json: null,
+      error: err instanceof Error ? err.message : 'Could not read disk backup',
+    };
+  }
+});
+
+ipcMain.on('kirana:backupFlushed', () => {
+  if (closeFlushTimer) {
+    clearTimeout(closeFlushTimer);
+    closeFlushTimer = null;
+  }
+  closeFlushCompleted = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
+});
 
 app.whenReady().then(() => {
   mainWindow = createMainWindow();

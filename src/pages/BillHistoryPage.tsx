@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar, ReceiptText, Search, X } from 'lucide-react';
-import type { Bill, ShopSettings } from '../types';
+import type { Bill, PaymentMethod, ShopSettings } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import {
-  formatDateDDMMYYYY,
   formatNPR,
+  formatQuantity,
   formatTimeHHMM,
 } from '../utils/formatters';
+import { formatDualDate } from '../utils/nepaliDate';
 import { BillReceiptModal } from '../components/BillReceiptModal';
 import {
   paymentBadgeClass,
@@ -19,6 +20,14 @@ interface BillHistoryPageProps {
   settings: ShopSettings;
 }
 
+const HISTORY_PAYMENT_FILTERS: Array<PaymentMethod | 'ALL'> = [
+  'ALL',
+  'CASH',
+  'QR',
+  'CARD',
+  'CREDIT',
+];
+
 export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
   bills,
   settings,
@@ -26,20 +35,26 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
   const { language } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'ALL'>('ALL');
   const [selectedBill, setSelectedBill] = useState<Bill | null>(null);
 
   const filteredBills = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return bills.filter((bill) => {
       if (dateFilter && bill.dateKey !== dateFilter) return false;
+      if (paymentFilter !== 'ALL' && bill.paymentMethod !== paymentFilter) return false;
       if (!q) return true;
       return (
         bill.billNumber.toLowerCase().includes(q) ||
         (bill.customerName && bill.customerName.toLowerCase().includes(q)) ||
-        (bill.customerPhone && bill.customerPhone.toLowerCase().includes(q))
+        (bill.customerPhone && bill.customerPhone.toLowerCase().includes(q)) ||
+        bill.items.some(
+          (i) =>
+            i.nameEn.toLowerCase().includes(q) || i.nameNe.toLowerCase().includes(q),
+        )
       );
     });
-  }, [bills, searchQuery, dateFilter]);
+  }, [bills, searchQuery, dateFilter, paymentFilter]);
 
   return (
     <main className="max-w-4xl mx-auto px-3 sm:px-4 py-5 space-y-4">
@@ -69,8 +84,8 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
             data-testid="bill-history-search"
             placeholder={tr(
               language,
-              'Search by Bill No (e.g. 0001), Customer Name or Phone...',
-              'बिल नं (जस्तै 0001), ग्राहकको नाम वा फोनबाट खोज्नुहोस्...',
+              'Search by Bill No (e.g. 0001), Item, Customer or Phone...',
+              'बिल नं (जस्तै 0001), सामान, ग्राहकको नाम वा फोनबाट खोज्नुहोस्...',
             )}
             className="w-full min-h-[48px] pl-11 pr-10 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white text-sm sm:text-base"
           />
@@ -110,6 +125,46 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
         </div>
       </div>
 
+      {dateFilter && (() => {
+        const filterDual = formatDualDate(dateFilter);
+        return (
+          <div className="text-xs font-semibold text-green-900 bg-green-50 border border-green-200 rounded-xl px-3 py-1.5 inline-flex flex-wrap items-center gap-2">
+            <span>{tr(language, 'Selected Date:', 'छानिएको मिति:')}</span>
+            <span>
+              {language === 'ne' ? filterDual.lineNe : filterDual.lineEn}
+            </span>
+          </div>
+        );
+      })()}
+
+      {/* Payment Method Quick Filter */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {HISTORY_PAYMENT_FILTERS.map((method) => {
+          const active = paymentFilter === method;
+          const label =
+            method === 'ALL'
+              ? tr(language, 'All Payments', 'सबै भुक्तानी')
+              : paymentMethodLabel(method, language);
+          return (
+            <button
+              key={method}
+              type="button"
+              onClick={() => setPaymentFilter(method)}
+              data-testid={`history-filter-${method}`}
+              className={`min-h-[36px] px-3 rounded-xl text-xs font-bold border transition-colors ${
+                active
+                  ? method === 'QR'
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-green-700 text-white border-green-700'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-green-500'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Bills List (NO delete button to guarantee old bills are never wiped) */}
       {filteredBills.length === 0 ? (
         <div className="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center space-y-2">
@@ -130,7 +185,7 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
               data-testid={`history-bill-${bill.billNumber}`}
               className="w-full text-left p-4 rounded-2xl bg-white border-2 border-slate-200 hover:border-green-600 hover:bg-green-50/40 active:bg-green-50 flex flex-wrap items-center justify-between gap-3 shadow-2xs"
             >
-              <div className="space-y-1 min-w-0">
+              <div className="space-y-1 min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-extrabold text-slate-900 text-base sm:text-lg font-mono">
                     #{bill.billNumber}
@@ -144,15 +199,65 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
                   </span>
                 </div>
                 <div className="text-xs sm:text-sm text-slate-600">
-                  {formatDateDDMMYYYY(bill.createdAt)} • {formatTimeHHMM(bill.createdAt)} •{' '}
+                  {(() => {
+                    const dual = formatDualDate(bill.createdAt);
+                    return language === 'ne' ? dual.lineNe : dual.lineEn;
+                  })()}{' '}
+                  • {formatTimeHHMM(bill.createdAt)} •{' '}
                   {bill.items.length}{' '}
                   {bill.items.length === 1
                     ? tr(language, 'item', 'सामान')
                     : tr(language, 'items', 'सामानहरू')}
                 </div>
+                {bill.items.length > 0 && (
+                  <div className="text-xs text-slate-700 font-medium truncate">
+                    {bill.items
+                      .slice(0, 4)
+                      .map((item) => {
+                        const name =
+                          language === 'ne'
+                            ? item.nameNe || item.nameEn
+                            : item.nameEn || item.nameNe;
+                        return `${name} (${formatQuantity(item.quantity, item.quantityUnit, language)})`;
+                      })
+                      .join(', ')}
+                    {bill.items.length > 4 ? ` +${bill.items.length - 4}` : ''}
+                  </div>
+                )}
                 {(bill.customerName || bill.customerPhone) && (
                   <div className="text-xs text-slate-500">
                     {[bill.customerName, bill.customerPhone].filter(Boolean).join(' • ')}
+                  </div>
+                )}
+                {bill.paymentMethod !== 'CREDIT' &&
+                  typeof bill.cashReceived === 'number' &&
+                  bill.cashReceived > 0 && (
+                    <div
+                      data-testid={`history-cash-info-${bill.billNumber}`}
+                      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold"
+                    >
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                        {tr(language, 'Given:', 'दिएको:')}{' '}
+                        {bill.receivedCurrency === 'INR' && bill.receivedInrAmount
+                          ? `₹${bill.receivedInrAmount} INR → ${formatNPR(bill.cashReceived)}`
+                          : formatNPR(bill.cashReceived)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        {tr(language, 'Return:', 'फिर्ता:')}{' '}
+                        {formatNPR(bill.changeReturned ?? 0)}
+                      </span>
+                    </div>
+                  )}
+                {bill.paymentMethod === 'CREDIT' && (bill.dueAmount ?? 0) > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold">
+                    {(bill.paidAmount ?? 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                        {tr(language, 'Paid:', 'बुझाएको:')} {formatNPR(bill.paidAmount ?? 0)}
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200">
+                      {tr(language, 'Due:', 'बाँकी:')} {formatNPR(bill.dueAmount ?? bill.total)}
+                    </span>
                   </div>
                 )}
               </div>

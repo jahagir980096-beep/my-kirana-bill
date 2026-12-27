@@ -2,6 +2,8 @@ import type {
   BackupPayload,
   Bill,
   BillLineItem,
+  Customer,
+  CustomerPayment,
   GroceryItem,
   PaymentMethod,
   ShopSettings,
@@ -11,6 +13,8 @@ import { roundCurrency } from '../utils/calculator';
 import { DEFAULT_SHOP_SETTINGS } from './defaultItems';
 import {
   getAllBills,
+  getAllCustomerPayments,
+  getAllCustomers,
   getAllItems,
   getDatabase,
   getLastBillSequence,
@@ -18,8 +22,14 @@ import {
   initDatabase,
 } from './database';
 
-const VALID_UNITS = new Set<UnitType>(['KG', 'Gram', 'Liter', 'ML', 'Piece', 'Packet']);
-const VALID_PAYMENTS = new Set<PaymentMethod>(['CASH', 'QR', 'CARD', 'OTHER']);
+const VALID_UNITS = new Set<UnitType>(['KG', 'Gram', 'Liter', 'ML', 'Piece', 'Packet', 'Box']);
+const VALID_PAYMENTS = new Set<PaymentMethod>(['CASH', 'QR', 'CARD', 'OTHER', 'CREDIT']);
+const VALID_PAYMENT_RECEIPTS = new Set<'CASH' | 'QR' | 'CARD' | 'OTHER'>([
+  'CASH',
+  'QR',
+  'CARD',
+  'OTHER',
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,6 +62,12 @@ function validateItem(raw: unknown, index: number): GroceryItem {
     nameNe: raw.nameNe.trim(),
     price: roundCurrency(raw.price),
     unit: raw.unit as UnitType,
+    ...(typeof raw.piecesPerBox === 'number' && Number.isFinite(raw.piecesPerBox) && raw.piecesPerBox > 0
+      ? { piecesPerBox: Math.round(raw.piecesPerBox) }
+      : {}),
+    ...(typeof raw.piecePrice === 'number' && Number.isFinite(raw.piecePrice) && raw.piecePrice > 0
+      ? { piecePrice: roundCurrency(raw.piecePrice) }
+      : {}),
     ...(typeof raw.barcode === 'string' && raw.barcode.trim()
       ? { barcode: raw.barcode.trim() }
       : {}),
@@ -98,6 +114,9 @@ function validateLineItem(raw: unknown, billIndex: number, lineIndex: number): B
     quantityUnit: raw.quantityUnit as UnitType,
     rate: roundCurrency(raw.rate),
     rateUnit: raw.rateUnit as UnitType,
+    ...(typeof raw.piecesPerBox === 'number' && Number.isFinite(raw.piecesPerBox) && raw.piecesPerBox > 0
+      ? { piecesPerBox: Math.round(raw.piecesPerBox) }
+      : {}),
     amount: roundCurrency(raw.amount),
     ...(raw.isCustom === true ? { isCustom: true } : {}),
   };
@@ -161,15 +180,124 @@ function validateBill(raw: unknown, index: number): Bill {
     ...(typeof raw.discountValue === 'number' && Number.isFinite(raw.discountValue)
       ? { discountValue: raw.discountValue }
       : {}),
+    ...(raw.vatEnabled === true
+      ? {
+          vatEnabled: true,
+          vatRate:
+            typeof raw.vatRate === 'number' && Number.isFinite(raw.vatRate)
+              ? raw.vatRate
+              : 13,
+          taxableAmount:
+            typeof raw.taxableAmount === 'number' && Number.isFinite(raw.taxableAmount)
+              ? roundCurrency(raw.taxableAmount)
+              : 0,
+          vatAmount:
+            typeof raw.vatAmount === 'number' && Number.isFinite(raw.vatAmount)
+              ? roundCurrency(raw.vatAmount)
+              : 0,
+        }
+      : {}),
+    ...(typeof raw.roundOff === 'number' && Number.isFinite(raw.roundOff) && raw.roundOff !== 0
+      ? { roundOff: roundCurrency(raw.roundOff) }
+      : {}),
     total: roundCurrency(raw.total),
     paymentMethod: raw.paymentMethod as PaymentMethod,
+    ...(typeof raw.customerId === 'string' && raw.customerId.trim()
+      ? { customerId: raw.customerId.trim() }
+      : {}),
+    ...(typeof raw.paidAmount === 'number' && Number.isFinite(raw.paidAmount)
+      ? { paidAmount: roundCurrency(raw.paidAmount) }
+      : {}),
+    ...(typeof raw.dueAmount === 'number' && Number.isFinite(raw.dueAmount)
+      ? { dueAmount: roundCurrency(raw.dueAmount) }
+      : {}),
+    ...(typeof raw.cashReceived === 'number' && Number.isFinite(raw.cashReceived) && raw.cashReceived > 0
+      ? { cashReceived: roundCurrency(raw.cashReceived) }
+      : {}),
+    ...(typeof raw.changeReturned === 'number' && Number.isFinite(raw.changeReturned) && raw.changeReturned >= 0
+      ? { changeReturned: roundCurrency(raw.changeReturned) }
+      : {}),
+    ...(raw.receivedCurrency === 'NPR' || raw.receivedCurrency === 'INR'
+      ? { receivedCurrency: raw.receivedCurrency }
+      : {}),
+    ...(typeof raw.receivedInrAmount === 'number' &&
+    Number.isFinite(raw.receivedInrAmount) &&
+    raw.receivedInrAmount > 0
+      ? { receivedInrAmount: roundCurrency(raw.receivedInrAmount) }
+      : {}),
+    ...(typeof raw.exchangeBatta === 'number' && Number.isFinite(raw.exchangeBatta)
+      ? { exchangeBatta: roundCurrency(raw.exchangeBatta) }
+      : {}),
     ...(typeof raw.customerName === 'string' && raw.customerName.trim()
       ? { customerName: raw.customerName.trim() }
       : {}),
     ...(typeof raw.customerPhone === 'string' && raw.customerPhone.trim()
       ? { customerPhone: raw.customerPhone.trim() }
       : {}),
+    ...(typeof raw.customerPanVat === 'string' && raw.customerPanVat.trim()
+      ? { customerPanVat: raw.customerPanVat.trim() }
+      : {}),
     language: raw.language === 'ne' ? 'ne' : 'en',
+  };
+}
+
+function validateCustomer(raw: unknown, index: number): Customer {
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid backup: customer at index ${index} is not an object.`);
+  }
+  if (typeof raw.id !== 'string' || !raw.id.trim()) {
+    throw new Error(`Invalid backup: customer at index ${index} is missing id.`);
+  }
+  const now = Date.now();
+  const nameEn = typeof raw.nameEn === 'string' ? raw.nameEn.trim() : '';
+  const nameNe = typeof raw.nameNe === 'string' ? raw.nameNe.trim() : '';
+  return {
+    id: raw.id.trim(),
+    nameEn: nameEn || nameNe || 'Customer',
+    nameNe,
+    ...(typeof raw.phone === 'string' && raw.phone.trim() ? { phone: raw.phone.trim() } : {}),
+    ...(typeof raw.address === 'string' && raw.address.trim()
+      ? { address: raw.address.trim() }
+      : {}),
+    ...(typeof raw.panVat === 'string' && raw.panVat.trim()
+      ? { panVat: raw.panVat.trim() }
+      : {}),
+    ...(typeof raw.note === 'string' && raw.note.trim() ? { note: raw.note.trim() } : {}),
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
+  };
+}
+
+function validateCustomerPayment(raw: unknown, index: number): CustomerPayment {
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid backup: customer payment at index ${index} is not an object.`);
+  }
+  if (typeof raw.id !== 'string' || !raw.id.trim()) {
+    throw new Error(`Invalid backup: customer payment at index ${index} is missing id.`);
+  }
+  if (typeof raw.customerId !== 'string' || !raw.customerId.trim()) {
+    throw new Error(`Invalid backup: customer payment at index ${index} is missing customerId.`);
+  }
+  if (typeof raw.amount !== 'number' || !Number.isFinite(raw.amount) || raw.amount <= 0) {
+    throw new Error(`Invalid backup: customer payment at index ${index} has invalid amount.`);
+  }
+  const now = Date.now();
+  const methodRaw = typeof raw.method === 'string' ? raw.method : 'CASH';
+  const method = VALID_PAYMENT_RECEIPTS.has(methodRaw as 'CASH' | 'QR' | 'CARD' | 'OTHER')
+    ? (methodRaw as 'CASH' | 'QR' | 'CARD' | 'OTHER')
+    : 'CASH';
+  const dateKey =
+    typeof raw.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dateKey)
+      ? raw.dateKey
+      : new Date(now).toISOString().slice(0, 10);
+  return {
+    id: raw.id.trim(),
+    customerId: raw.customerId.trim(),
+    amount: roundCurrency(raw.amount),
+    method,
+    dateKey,
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
+    ...(typeof raw.note === 'string' && raw.note.trim() ? { note: raw.note.trim() } : {}),
   };
 }
 
@@ -178,6 +306,8 @@ function validateSettings(raw: unknown): ShopSettings {
     throw new Error('Invalid backup: missing settings object.');
   }
   const rawPrinter = isRecord(raw.printer) ? raw.printer : {};
+  const rawAddressNe =
+    typeof raw.addressNe === 'string' ? raw.addressNe.trim() : '';
   return {
     id: 'shop_settings',
     shopNameEn:
@@ -186,12 +316,17 @@ function validateSettings(raw: unknown): ShopSettings {
         : DEFAULT_SHOP_SETTINGS.shopNameEn,
     shopNameNe: typeof raw.shopNameNe === 'string' ? raw.shopNameNe.trim() : '',
     address: typeof raw.address === 'string' ? raw.address.trim() : '',
+    ...(rawAddressNe ? { addressNe: rawAddressNe } : {}),
     phone: typeof raw.phone === 'string' ? raw.phone.trim() : '',
     panVatNumber: typeof raw.panVatNumber === 'string' ? raw.panVatNumber.trim() : '',
     currency: 'NPR',
     defaultLanguage: raw.defaultLanguage === 'ne' ? 'ne' : 'en',
+    ...(raw.defaultVatEnabled === true ? { defaultVatEnabled: true } : {}),
     printer: {
-      paperSize: rawPrinter.paperSize === '80mm' ? '80mm' : '58mm',
+      paperSize:
+        rawPrinter.paperSize === '80mm' || rawPrinter.paperSize === 'A4'
+          ? rawPrinter.paperSize
+          : '58mm',
       connectionType:
         rawPrinter.connectionType === 'bluetooth' || rawPrinter.connectionType === 'network'
           ? rawPrinter.connectionType
@@ -218,20 +353,25 @@ function validateSettings(raw: unknown): ShopSettings {
  */
 export async function exportBackupJson(): Promise<string> {
   await initDatabase();
-  const [settings, items, bills, lastBillSequence] = await Promise.all([
-    getShopSettings(),
-    getAllItems(),
-    getAllBills(),
-    getLastBillSequence(),
-  ]);
+  const [settings, items, bills, customers, customerPayments, lastBillSequence] =
+    await Promise.all([
+      getShopSettings(),
+      getAllItems(),
+      getAllBills(),
+      getAllCustomers(),
+      getAllCustomerPayments(),
+      getLastBillSequence(),
+    ]);
 
   const payload: BackupPayload = {
     app: 'MY_KIRANA_BILL',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     settings,
     items,
     bills,
+    customers,
+    customerPayments,
     lastBillSequence,
   };
 
@@ -245,7 +385,8 @@ export async function exportBackupJson(): Promise<string> {
 export function parseAndValidateBackup(jsonString: string): BackupPayload {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonString);
+    const cleaned = jsonString.replace(/^\uFEFF/, '').trim();
+    parsed = JSON.parse(cleaned);
   } catch {
     throw new Error('Invalid backup file: could not parse JSON.');
   }
@@ -278,6 +419,12 @@ export function parseAndValidateBackup(jsonString: string): BackupPayload {
   const settings = validateSettings(parsed.settings);
   const items = parsed.items.map((item, idx) => validateItem(item, idx));
   const bills = parsed.bills.map((bill, idx) => validateBill(bill, idx));
+  const customers = Array.isArray(parsed.customers)
+    ? parsed.customers.map((c, idx) => validateCustomer(c, idx))
+    : [];
+  const customerPayments = Array.isArray(parsed.customerPayments)
+    ? parsed.customerPayments.map((p, idx) => validateCustomerPayment(p, idx))
+    : [];
 
   return {
     app: 'MY_KIRANA_BILL',
@@ -286,6 +433,8 @@ export function parseAndValidateBackup(jsonString: string): BackupPayload {
     settings,
     items,
     bills,
+    ...(customers.length > 0 ? { customers } : {}),
+    ...(customerPayments.length > 0 ? { customerPayments } : {}),
     lastBillSequence: Math.floor(parsed.lastBillSequence),
   };
 }
@@ -302,11 +451,16 @@ export async function restoreBackupJson(
   await initDatabase();
   const db = await getDatabase();
 
-  const tx = db.transaction(['items', 'bills', 'settings', 'meta'], 'readwrite');
+  const tx = db.transaction(
+    ['items', 'bills', 'settings', 'meta', 'customers', 'customerPayments'],
+    'readwrite',
+  );
   const itemsStore = tx.objectStore('items');
   const billsStore = tx.objectStore('bills');
   const settingsStore = tx.objectStore('settings');
   const metaStore = tx.objectStore('meta');
+  const customersStore = tx.objectStore('customers');
+  const paymentsStore = tx.objectStore('customerPayments');
 
   // 1. Update shop settings cleanly
   await settingsStore.put(backup.settings);
@@ -346,7 +500,23 @@ export async function restoreBackupJson(
     }
   }
 
-  // 4. Update metadata so sequence never regresses and default seed stays marked done
+  // 4. Merge customers & payments safely (never delete existing records)
+  if (backup.customers && backup.customers.length > 0) {
+    for (const cust of backup.customers) {
+      await customersStore.put(cust);
+    }
+  }
+  if (backup.customerPayments && backup.customerPayments.length > 0) {
+    const existingPayIds = new Set((await paymentsStore.getAllKeys()) as string[]);
+    for (const pay of backup.customerPayments) {
+      if (!existingPayIds.has(pay.id)) {
+        await paymentsStore.put(pay);
+        existingPayIds.add(pay.id);
+      }
+    }
+  }
+
+  // 5. Update metadata so sequence never regresses and default seed stays marked done
   await metaStore.put({ key: 'lastBillSequence', value: maxSequence });
   await metaStore.put({ key: 'seeded', value: true });
 

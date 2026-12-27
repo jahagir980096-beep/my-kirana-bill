@@ -53,7 +53,7 @@ describe('JSON Backup & Restore', () => {
     const parsed = parseAndValidateBackup(json);
 
     expect(parsed.app).toBe('MY_KIRANA_BILL');
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
     expect(parsed.settings.shopNameEn).toBe('EVEREST KIRANA');
     expect(parsed.settings.panVatNumber).toBe('301234567');
     expect(parsed.items).toHaveLength(12);

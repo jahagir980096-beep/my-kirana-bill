@@ -12,6 +12,7 @@ import {
 import { App } from '../App';
 import { I18nProvider } from '../i18n/I18nContext';
 import { resetDatabaseForTests } from '../db/database';
+import { resetSyncSnapshotsForTests } from '../db/backupBundle';
 
 function renderApp() {
   return render(
@@ -24,11 +25,13 @@ function renderApp() {
 describe('MY KIRANA BILL — UI Integration Tests', () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    await resetSyncSnapshotsForTests();
     await resetDatabaseForTests();
   });
 
   afterEach(async () => {
     cleanup();
+    await resetSyncSnapshotsForTests();
     await resetDatabaseForTests();
   });
 
@@ -49,6 +52,10 @@ describe('MY KIRANA BILL — UI Integration Tests', () => {
     const todayCashCard = screen.getByTestId('dashboard-today-cash');
     expect(todayCashCard).toHaveTextContent("Today's Cash Sales");
     expect(todayCashCard).toHaveTextContent('NPR 0.00');
+
+    const todayQrCard = screen.getByTestId('dashboard-today-qr');
+    expect(todayQrCard).toHaveTextContent("Today's QR Sales");
+    expect(todayQrCard).toHaveTextContent('NPR 0.00');
 
     expect(screen.getByTestId('dashboard-bill-history')).toHaveTextContent('Bill History');
     expect(screen.getByTestId('dashboard-manage-items')).toHaveTextContent('Manage Items');
@@ -134,7 +141,7 @@ describe('MY KIRANA BILL — UI Integration Tests', () => {
       target: { value: '5' },
     });
     expect(screen.getByTestId('bill-discount')).toHaveTextContent('NPR 5.00');
-    expect(screen.getByTestId('bill-total-amount')).toHaveTextContent('NPR 130.00');
+    expect(screen.getByTestId('bill-total-amount')).toHaveTextContent('NPR 130');
 
     // Choose CASH and save bill
     fireEvent.click(screen.getByTestId('payment-method-CASH'));
@@ -147,7 +154,7 @@ describe('MY KIRANA BILL — UI Integration Tests', () => {
     expect(receiptView).toHaveTextContent('250 Gram × Rs.100/KG');
     expect(receiptView).toHaveTextContent('Dal (दाल)');
     expect(receiptView).toHaveTextContent('Biscuit');
-    expect(receiptView).toHaveTextContent('NPR 130.00');
+    expect(receiptView).toHaveTextContent('NPR 130');
     expect(receiptView).toHaveTextContent('CASH');
     expect(receiptView).toHaveTextContent('धन्यवाद!');
     expect(receiptView).toHaveTextContent('फेरि आउनुहोला।');
@@ -199,4 +206,97 @@ describe('MY KIRANA BILL — UI Integration Tests', () => {
       screen.getByText(/Direct Bluetooth ESC\/POS thermal printing requires the Android APK/i),
     ).toBeInTheDocument();
   });
+
+  it('tracks QR sales on Dashboard and shows QR-sold items when tapping Today\'s QR Sales', async () => {
+    renderApp();
+
+    // 1. Create a CASH bill for Dal 500g (NPR 80)
+    fireEvent.click(await screen.findByTestId('dashboard-new-bill'));
+    fireEvent.click(await screen.findByTestId('catalog-item-item-dal'));
+    const dalDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dalDialog).getByRole('button', { name: '500g' }));
+    fireEvent.click(screen.getByTestId('confirm-smart-item-btn'));
+    fireEvent.click(screen.getByTestId('payment-method-CASH'));
+    fireEvent.click(screen.getByTestId('save-bill-btn'));
+    await screen.findByTestId('receipt-view');
+    fireEvent.click(screen.getByRole('button', { name: 'Start New Bill' }));
+
+    // 2. Create a QR bill for Rice 1 KG (NPR 100)
+    fireEvent.click(await screen.findByTestId('catalog-item-item-rice'));
+    const riceDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(riceDialog).getByRole('button', { name: '1 KG' }));
+    fireEvent.click(screen.getByTestId('confirm-smart-item-btn'));
+    fireEvent.click(screen.getByTestId('payment-method-QR'));
+    fireEvent.click(screen.getByTestId('save-bill-btn'));
+    await screen.findByTestId('receipt-view');
+    fireEvent.click(screen.getByRole('button', { name: 'Start New Bill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Dashboard' }));
+
+    // Dashboard shows Total NPR 180, Cash NPR 80, QR NPR 100
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-today-qr')).toHaveTextContent('NPR 100.00');
+    });
+    expect(screen.getByTestId('dashboard-today-cash')).toHaveTextContent('NPR 80.00');
+    expect(screen.getByTestId('dashboard-today-sales')).toHaveTextContent('NPR 180.00');
+
+    // Tapping Today's QR Sales opens Daily Report filtered to QR with sold item details
+    fireEvent.click(screen.getByTestId('dashboard-today-qr'));
+    const qrBillRow = await screen.findByTestId('report-bill-0002');
+    expect(qrBillRow).toHaveTextContent('QR');
+    expect(qrBillRow).toHaveTextContent('Rice');
+    expect(qrBillRow).toHaveTextContent('NPR 100.00');
+    expect(screen.queryByTestId('report-bill-0001')).not.toBeInTheDocument();
+  });
+
+  it('saves item added via Add Custom Item into Manage Items and places it at the top of both New Bill and Manage Items, with dual B.S. & A.D. receipt dates', async () => {
+    renderApp();
+
+    // Dashboard displays both B.S. and A.D. date
+    const dashDate = await screen.findByTestId('dashboard-today-date');
+    expect(dashDate.textContent).toContain('B.S.');
+    expect(dashDate.textContent).toContain('A.D.');
+
+    // Go to New Bill and add a custom Box item (Current Noodles 580/Box)
+    fireEvent.click(screen.getByTestId('dashboard-new-bill'));
+    fireEvent.click(await screen.findByTestId('add-custom-item-btn'));
+    fireEvent.change(screen.getByTestId('custom-item-name'), {
+      target: { value: 'Current Noodles' },
+    });
+    fireEvent.change(screen.getByTestId('custom-item-unit'), {
+      target: { value: 'Box' },
+    });
+    fireEvent.change(screen.getByTestId('custom-item-rate'), {
+      target: { value: '580' },
+    });
+    // Checkbox to save to Manage Items is checked by default
+    expect((screen.getByTestId('custom-save-to-catalog') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByTestId('confirm-custom-item-btn'));
+
+    // Item immediately appears AT THE VERY TOP of New Bill catalog
+    await waitFor(() => {
+      const catalogButtons = screen.getAllByTestId(/^catalog-item-/);
+      expect(catalogButtons[0]).toHaveTextContent('Current Noodles');
+      expect(catalogButtons[0]).toHaveTextContent('NPR 580/Box');
+    });
+
+    // Save the bill and confirm receipt shows both B.S. (वि.सं.) and A.D. (ई.सं.) dates
+    fireEvent.click(screen.getByTestId('save-bill-btn'));
+    const dualDateEl = await screen.findByTestId('receipt-date-dual');
+    expect(dualDateEl.textContent).toContain('B.S.');
+    expect(dualDateEl.textContent).toContain('A.D.');
+    expect(dualDateEl.textContent).toContain('वि.सं.');
+    expect(dualDateEl.textContent).toContain('ई.सं.');
+
+    // Navigate back to Dashboard -> Manage Items and confirm saved item is at the TOP
+    fireEvent.click(screen.getByRole('button', { name: 'Start New Bill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Dashboard' }));
+    fireEvent.click(await screen.findByTestId('dashboard-manage-items'));
+
+    await waitFor(() => {
+      const manageRows = screen.getAllByTestId(/^manage-item-/);
+      expect(manageRows[0]).toHaveTextContent('Current Noodles');
+      expect(manageRows[0]).toHaveTextContent('NPR 580.00 / Box');
+    });
+  });
 });
+

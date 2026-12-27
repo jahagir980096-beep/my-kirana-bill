@@ -34,6 +34,7 @@ export const translations = {
     'dashboard.todaysTotalSales': "Today's Total Sales",
     'dashboard.todaysTotalBills': "Today's Total Bills",
     'dashboard.todaysCashSales': "Today's Cash Sales",
+    'dashboard.todaysQrSales': "Today's QR Sales",
     'dashboard.billHistory': 'Bill History',
     'dashboard.manageItems': 'Manage Items',
     'dashboard.printerSettings': 'Printer Settings',
@@ -82,6 +83,7 @@ export const translations = {
     'payment.QR': 'QR',
     'payment.CARD': 'CARD',
     'payment.OTHER': 'OTHER',
+    'payment.CREDIT': 'CREDIT (Due)',
 
     // Units
     'unit.KG': 'KG',
@@ -90,6 +92,7 @@ export const translations = {
     'unit.ML': 'ML',
     'unit.Piece': 'Piece',
     'unit.Packet': 'Packet',
+    'unit.Box': 'Box / Carton',
 
     // Manage Grocery Items
     'items.title': 'Manage Items',
@@ -230,6 +233,7 @@ export const translations = {
     'dashboard.todaysTotalSales': 'आजको कुल बिक्री',
     'dashboard.todaysTotalBills': 'आजको कुल बिल',
     'dashboard.todaysCashSales': 'आजको नगद बिक्री',
+    'dashboard.todaysQrSales': 'आजको क्युआर बिक्री',
     'dashboard.billHistory': 'बिल इतिहास',
     'dashboard.manageItems': 'सामान व्यवस्थापन',
     'dashboard.printerSettings': 'प्रिन्टर सेटिङ',
@@ -278,6 +282,7 @@ export const translations = {
     'payment.QR': 'क्यूआर (QR)',
     'payment.CARD': 'कार्ड (CARD)',
     'payment.OTHER': 'अन्य',
+    'payment.CREDIT': 'बाँकी (CREDIT)',
 
     // Units
     'unit.KG': 'केजी',
@@ -286,6 +291,7 @@ export const translations = {
     'unit.ML': 'एमएल',
     'unit.Piece': 'थान',
     'unit.Packet': 'प्याकेट',
+    'unit.Box': 'बक्स / कार्टुन',
 
     // Manage Grocery Items
     'items.title': 'सामान व्यवस्थापन',

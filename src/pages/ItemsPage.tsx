@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Edit3, Package, Plus, Search, Trash2, X } from 'lucide-react';
+import { Edit3, Package, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import type { GroceryItem, UnitType } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { deleteItem, saveItem } from '../db/database';
-import { formatNPR, formatUnitLabel } from '../utils/formatters';
+import { formatNPR, formatRsNe, formatUnitLabel, toNepaliDigits } from '../utils/formatters';
+import { calculateBoxPieceRate } from '../utils/calculator';
+import { transliterateToNepali } from '../utils/transliterate';
 import { ALL_UNITS, formatItemTitle, tr } from '../components/uiHelpers';
 
 interface ItemsPageProps {
@@ -17,6 +19,8 @@ interface ItemFormState {
   nameNe: string;
   price: string;
   unit: UnitType;
+  piecesPerBox: string;
+  piecePrice: string;
   barcode: string;
 }
 
@@ -25,6 +29,8 @@ const EMPTY_FORM: ItemFormState = {
   nameNe: '',
   price: '',
   unit: 'KG',
+  piecesPerBox: '',
+  piecePrice: '',
   barcode: '',
 };
 
@@ -38,9 +44,12 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
   const [form, setForm] = useState<ItemFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<GroceryItem | null>(
     null,
   );
+  const [nameNeManual, setNameNeManual] = useState(false);
+  const [piecePriceManual, setPiecePriceManual] = useState(false);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -53,21 +62,38 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
     );
   }, [items, searchQuery]);
 
+  const computeAutoPiecePriceStr = (priceStr: string, ppbStr: string): string => {
+    const p = Number.parseFloat(priceStr);
+    const ppb = Number.parseFloat(ppbStr);
+    if (Number.isFinite(p) && p > 0 && Number.isFinite(ppb) && ppb > 0) {
+      return String(calculateBoxPieceRate(p, ppb));
+    }
+    return '';
+  };
+
   const openAddModal = () => {
     setForm(EMPTY_FORM);
+    setNameNeManual(false);
+    setPiecePriceManual(false);
     setError(null);
     setModalOpen(true);
   };
 
   const openEditModal = (item: GroceryItem) => {
+    const ppbStr = item.piecesPerBox ? String(item.piecesPerBox) : item.unit === 'Box' ? '30' : '';
+    const autoPiece = item.unit === 'Box' ? computeAutoPiecePriceStr(String(item.price), ppbStr) : '';
     setForm({
       id: item.id,
       nameEn: item.nameEn,
       nameNe: item.nameNe,
       price: String(item.price),
       unit: item.unit,
+      piecesPerBox: ppbStr,
+      piecePrice: item.piecePrice ? String(item.piecePrice) : autoPiece,
       barcode: item.barcode ?? '',
     });
+    setNameNeManual(Boolean(item.nameNe));
+    setPiecePriceManual(Boolean(item.piecePrice));
     setError(null);
     setModalOpen(true);
   };
@@ -99,18 +125,45 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
       return;
     }
 
+    const parsedPpb = Number.parseFloat(form.piecesPerBox);
+    const parsedPp = Number.parseFloat(form.piecePrice);
+    if (form.unit === 'Box' && (!Number.isFinite(parsedPpb) || parsedPpb <= 0)) {
+      setError(
+        tr(
+          language,
+          'Please enter how many pieces are inside 1 Box (e.g. 30).',
+          'कृपया १ बक्स / कार्टुनमा कति पिस हुन्छ लेख्नुहोस् (जस्तै: 30)।',
+        ),
+      );
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
-      await saveItem({
+      const savedItem = await saveItem({
         id: form.id,
         nameEn: nameEn || nameNe,
-        nameNe: nameNe || nameEn,
+        nameNe: nameNe || transliterateToNepali(nameEn) || nameEn,
         price,
         unit: form.unit,
+        ...(form.unit === 'Box' && parsedPpb > 0
+          ? { piecesPerBox: Math.round(parsedPpb) }
+          : {}),
+        ...(form.unit === 'Box' && Number.isFinite(parsedPp) && parsedPp > 0
+          ? { piecePrice: parsedPp }
+          : {}),
         barcode: form.barcode.trim() || undefined,
       });
       await onItemsChanged();
+      setSearchQuery('');
+      setSavedBanner(
+        tr(
+          language,
+          `Saved "${savedItem.nameEn}" — added to top of Manage Items & New Bill.`,
+          `"${savedItem.nameNe || savedItem.nameEn}" सुरक्षित भयो — माथि र नयाँ बिलमा देखिनेछ।`,
+        ),
+      );
       setModalOpen(false);
     } catch (err) {
       setError(
@@ -156,6 +209,23 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
           {tr(language, 'Add New Item', 'नयाँ सामान थप्नुहोस्')}
         </button>
       </div>
+
+      {savedBanner && (
+        <div
+          role="status"
+          data-testid="item-saved-banner"
+          className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-900 text-sm font-semibold flex items-center justify-between gap-2"
+        >
+          <span>{savedBanner}</span>
+          <button
+            type="button"
+            onClick={() => setSavedBanner(null)}
+            className="text-xs font-bold underline shrink-0"
+          >
+            {tr(language, 'OK', 'ठीक छ')}
+          </button>
+        </div>
+      )}
 
       {/* Search */}
       <div className="relative">
@@ -215,6 +285,17 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                     <span className="font-extrabold text-green-700">
                       {formatNPR(item.price)} / {formatUnitLabel(item.unit, language)}
                     </span>
+                    {item.unit === 'Box' && item.piecesPerBox && item.piecesPerBox > 0 && (
+                      <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                        {item.piecesPerBox} {tr(language, 'pcs/box', 'पिस/बक्स')} •{' '}
+                        {formatNPR(
+                          item.piecePrice && item.piecePrice > 0
+                            ? item.piecePrice
+                            : calculateBoxPieceRate(item.price, item.piecesPerBox),
+                        )}
+                        /{tr(language, 'pc', 'पिस')}
+                      </span>
+                    )}
                     {item.barcode && (
                       <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-0.5 rounded">
                         #{item.barcode}
@@ -300,25 +381,53 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                   id="item-name-en"
                   type="text"
                   value={form.nameEn}
-                  onChange={(e) => setForm({ ...form, nameEn: e.target.value })}
+                  onChange={(e) => {
+                    const nextEn = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      nameEn: nextEn,
+                      nameNe: nameNeManual
+                        ? prev.nameNe
+                        : transliterateToNepali(nextEn),
+                    }));
+                  }}
                   placeholder="e.g. Rice"
                   className="w-full min-h-[46px] px-3.5 rounded-xl border-2 border-slate-300 focus:border-green-700 focus:outline-none text-base"
-                  required
                 />
               </div>
 
               <div>
-                <label
-                  htmlFor="item-name-ne"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
-                >
-                  {tr(language, 'Nepali Name (नेपाली नाम)', 'नेपाली नाम')}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="item-name-ne"
+                    className="block text-xs font-bold uppercase tracking-wider text-slate-600"
+                  >
+                    {tr(language, 'Nepali Name (नेपाली नाम)', 'नेपाली नाम')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForm((prev) => ({
+                        ...prev,
+                        nameNe: transliterateToNepali(prev.nameEn),
+                      }));
+                      setNameNeManual(false);
+                    }}
+                    className="text-[11px] font-bold text-green-700 hover:text-green-900 inline-flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {tr(language, 'Auto Nepali', 'नेपालीमा बदल्नुहोस्')}
+                  </button>
+                </div>
                 <input
                   id="item-name-ne"
                   type="text"
                   value={form.nameNe}
-                  onChange={(e) => setForm({ ...form, nameNe: e.target.value })}
+                  onChange={(e) => {
+                    const nextNe = e.target.value;
+                    setForm({ ...form, nameNe: nextNe });
+                    setNameNeManual(nextNe.trim().length > 0);
+                  }}
                   placeholder="जस्तै: चामल"
                   className="w-full min-h-[46px] px-3.5 rounded-xl border-2 border-slate-300 focus:border-green-700 focus:outline-none text-base"
                 />
@@ -330,7 +439,9 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                     htmlFor="item-price"
                     className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
                   >
-                    {tr(language, 'Price (NPR)', 'मूल्य (रु)')} *
+                    {form.unit === 'Box'
+                      ? tr(language, 'Box Price (NPR) *', 'बक्स मूल्य (रु) *')
+                      : `${tr(language, 'Price (NPR)', 'मूल्य (रु)')} *`}
                   </label>
                   <input
                     id="item-price"
@@ -339,8 +450,18 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                     step="any"
                     min="0"
                     value={form.price}
-                    onChange={(e) => setForm({ ...form, price: e.target.value })}
-                    placeholder="100"
+                    onChange={(e) => {
+                      const nextPrice = e.target.value;
+                      setForm((prev) => ({
+                        ...prev,
+                        price: nextPrice,
+                        piecePrice:
+                          prev.unit === 'Box' && !piecePriceManual
+                            ? computeAutoPiecePriceStr(nextPrice, prev.piecesPerBox)
+                            : prev.piecePrice,
+                      }));
+                    }}
+                    placeholder={form.unit === 'Box' ? '580' : '100'}
                     className="w-full min-h-[46px] px-3.5 rounded-xl border-2 border-slate-300 focus:border-green-700 focus:outline-none text-base font-bold"
                     required
                   />
@@ -356,9 +477,23 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                   <select
                     id="item-unit"
                     value={form.unit}
-                    onChange={(e) =>
-                      setForm({ ...form, unit: e.target.value as UnitType })
-                    }
+                    onChange={(e) => {
+                      const nextUnit = e.target.value as UnitType;
+                      setForm((prev) => {
+                        const nextPpb =
+                          nextUnit === 'Box' ? prev.piecesPerBox || '30' : prev.piecesPerBox;
+                        const nextPiecePrice =
+                          nextUnit === 'Box' && !piecePriceManual
+                            ? computeAutoPiecePriceStr(prev.price, nextPpb)
+                            : prev.piecePrice;
+                        return {
+                          ...prev,
+                          unit: nextUnit,
+                          piecesPerBox: nextPpb,
+                          piecePrice: nextPiecePrice,
+                        };
+                      });
+                    }}
                     className="w-full min-h-[46px] px-3 rounded-xl border-2 border-slate-300 focus:border-green-700 focus:outline-none text-base font-bold bg-white"
                   >
                     {ALL_UNITS.map((u) => (
@@ -369,6 +504,112 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                   </select>
                 </div>
               </div>
+
+              {form.unit === 'Box' && (
+                <div className="rounded-xl bg-amber-50/80 border-2 border-amber-200 p-3 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="item-pieces-per-box"
+                        className="block text-[11px] font-bold uppercase tracking-wider text-amber-900 mb-1"
+                      >
+                        {tr(language, 'Pieces per Box *', '१ बक्समा कति पिस *')}
+                      </label>
+                      <input
+                        id="item-pieces-per-box"
+                        data-testid="item-pieces-per-box"
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        step="1"
+                        value={form.piecesPerBox}
+                        onChange={(e) => {
+                          const nextPpb = e.target.value;
+                          setForm((prev) => ({
+                            ...prev,
+                            piecesPerBox: nextPpb,
+                            piecePrice: piecePriceManual
+                              ? prev.piecePrice
+                              : computeAutoPiecePriceStr(prev.price, nextPpb),
+                          }));
+                        }}
+                        placeholder="e.g. 30"
+                        className="w-full min-h-[44px] px-3 rounded-xl border-2 border-amber-300 bg-white focus:border-green-700 focus:outline-none text-base font-bold"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label
+                          htmlFor="item-piece-price"
+                          className="block text-[11px] font-bold uppercase tracking-wider text-amber-900"
+                        >
+                          {tr(language, 'Per Piece Rate (Auto)', 'प्रति पिस दर (अटो)')}
+                        </label>
+                        {piecePriceManual && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPiecePriceManual(false);
+                              setForm((prev) => ({
+                                ...prev,
+                                piecePrice: computeAutoPiecePriceStr(prev.price, prev.piecesPerBox),
+                              }));
+                            }}
+                            className="text-[10px] font-bold text-green-700 underline"
+                          >
+                            {tr(language, 'Auto', 'अटो')}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="item-piece-price"
+                        data-testid="item-piece-price"
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={form.piecePrice}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setForm((prev) => ({ ...prev, piecePrice: nextVal }));
+                          setPiecePriceManual(nextVal.trim().length > 0);
+                        }}
+                        placeholder="19.33"
+                        className="w-full min-h-[44px] px-3 rounded-xl border-2 border-green-300 bg-green-50/40 focus:bg-white focus:border-green-700 focus:outline-none text-base font-bold text-green-900"
+                      />
+                    </div>
+                  </div>
+                  {Number.parseFloat(form.price) > 0 &&
+                    Number.parseFloat(form.piecesPerBox) > 0 && (() => {
+                      const autoPerPc = calculateBoxPieceRate(
+                        Number.parseFloat(form.price),
+                        Number.parseFloat(form.piecesPerBox),
+                      );
+                      return (
+                        <div
+                          data-testid="item-auto-piece-summary"
+                          className="rounded-lg bg-white border border-amber-200 px-3 py-2 text-xs font-bold text-amber-950 flex flex-wrap items-center justify-between gap-1"
+                        >
+                          <span>
+                            NPR {Number.parseFloat(form.price)} ÷ {Number.parseFloat(form.piecesPerBox)}{' '}
+                            {tr(language, 'pcs', 'पिस')} =
+                          </span>
+                          <span className="text-green-800 text-sm">
+                            {formatNPR(autoPerPc)} / {tr(language, 'pc', 'पिस')} ({formatRsNe(autoPerPc)}/पिस)
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  <div className="text-[11px] text-amber-900">
+                    {tr(
+                      language,
+                      `Auto calculated per piece (${toNepaliDigits(form.piecesPerBox || '30')} pcs/box). You can edit Per Piece Rate anytime (e.g. sell at 20 or 25).`,
+                      `प्रति पिस दर आफैं हिसाब हुन्छ (${toNepaliDigits(form.piecesPerBox || '30')} पिस/बक्स)। चाहेको बेला पिस बिक्री दर बदल्न सक्नुहुन्छ (जस्तै २० वा २५)।`,
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label

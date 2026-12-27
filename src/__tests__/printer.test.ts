@@ -18,6 +18,7 @@ import {
   getPaperCharWidth,
   getPaperPixelWidth,
 } from '../printer/receiptFormatter';
+import { buildWhatsAppBillText } from '../utils/receiptImageGenerator';
 
 function makeSettings(overrides?: Partial<ShopSettings>): ShopSettings {
   return {
@@ -115,11 +116,25 @@ describe('receiptFormatter', () => {
     expect(text).toContain('500 Gram x Rs.160/KG = Rs.80.00');
     expect(text).toContain('Subtotal: Rs.105.00');
     expect(text).toContain('Discount: Rs.0.00');
-    expect(text).toContain('TOTAL: NPR 105.00');
+    expect(text).toContain('TOTAL: NPR 105');
     expect(text).toContain('Payment: CASH');
     expect(text).toContain('धन्यवाद!');
     expect(text).toContain('फेरि आउनुहोला।');
     expect(text).toContain('Thank you! Visit again.');
+
+    // Bilingual Nepali text + Devanagari numerals alongside English
+    expect(text).toContain('फोन: ९८४१००००००');
+    expect(text).toContain('पान/भ्याट: ६०१२३४५६७');
+    expect(text).toContain('बिल नं: ०००१');
+    expect(text).toContain('BS Date: 2083-09-12 B.S.');
+    expect(text).toContain('मिति: २०८३-०९-१२ वि.सं. (२७-१२-२०२६ ई.सं.) १७:३०');
+    expect(text).toContain('फोन: ९८०१११२२२२');
+    expect(text).toContain('२५० ग्राम x रु.१००/केजी = रु.२५.००');
+    expect(text).toContain('५०० ग्राम x रु.१६०/केजी = रु.८०.००');
+    expect(text).toContain('उप-जम्मा: रु.१०५.००');
+    expect(text).toContain('छुट: रु.०.००');
+    expect(text).toContain('कुल जम्मा: रु.१०५');
+    expect(text).toContain('भुक्तानी: नगद');
   });
 
   it('formats 80mm receipt with 48-char dividers and omits optional PAN/VAT and customer when empty', () => {
@@ -135,7 +150,7 @@ describe('receiptFormatter', () => {
     expect(text).toContain('-'.repeat(48));
     expect(text).not.toContain('PAN/VAT:');
     expect(text).not.toContain('Customer:');
-    expect(text).toContain('TOTAL: NPR 105.00');
+    expect(text).toContain('TOTAL: NPR 105');
     expect(text).toContain('धन्यवाद!');
   });
 
@@ -323,4 +338,93 @@ describe('printerService', () => {
     expect(res.method).toBe('network');
     expect(res.message.toLowerCase()).toContain('host');
   });
+
+  it('builds distinct bilingual A4 vs 58mm WhatsApp bills with dual English and Nepali numerals', () => {
+    const settings = makeSettings();
+    const bill = makeBill({ customerName: 'Sita Devi', customerPhone: '9800961009' });
+
+    const a4Text = buildWhatsAppBillText(bill, settings, 'A4');
+    expect(a4Text).toContain('A4 INVOICE / पूरा बिल');
+    expect(a4Text).toContain('#0001');
+    expect(a4Text).toContain('०००१');
+    expect(a4Text).toContain("Buyer's Name / खरीददारको नाम: Sita Devi");
+    expect(a4Text).toContain('In Words / शब्दमा: Rupees One Hundred Five Only');
+    expect(a4Text).toContain('TOTAL / कुल जम्मा: NPR 105 (रु.१०५)');
+    expect(a4Text).toContain('विक्रेता (Seller)');
+
+    const thermalText = buildWhatsAppBillText(bill, settings, '58mm');
+    expect(thermalText).not.toContain('A4 INVOICE');
+    expect(thermalText).toContain('#0001');
+    expect(thermalText).toContain('०००१');
+    expect(thermalText).toContain('Customer / ग्राहक: Sita Devi');
+    expect(thermalText).toContain('TOTAL / कुल जम्मा: NPR 105 (रु.१०५)');
+    // Both B.S. (वि.सं.) and A.D. (ई.सं.) dates must appear in English & Nepali
+    expect(a4Text).toContain('B.S.');
+    expect(a4Text).toContain('A.D.');
+    expect(a4Text).toContain('वि.सं.');
+    expect(a4Text).toContain('ई.सं.');
+    expect(thermalText).toContain('B.S.');
+    expect(thermalText).toContain('वि.सं.');
+  });
+
+  it('converts Gregorian A.D. dates to exact Nepal Bikram Sambat B.S. in both English and Nepali', async () => {
+    const { formatDualDate } = await import('../utils/nepaliDate');
+
+    // 2026-12-27 AD === 2083-09-12 BS (12 Poush 2083)
+    const dec27 = formatDualDate('2026-12-27');
+    expect(dec27.bsEn).toBe('2083-09-12 B.S.');
+    expect(dec27.bsNe).toBe('२०८३-०९-१२ वि.सं.');
+    expect(dec27.adEn).toBe('27-12-2026 A.D.');
+    expect(dec27.adNe).toBe('२७-१२-२०२६ ई.सं.');
+
+    // 2026-04-14 AD === 2083-01-01 BS (1 Baisakh 2083, Nepali New Year)
+    const newYear2083 = formatDualDate('2026-04-14');
+    expect(newYear2083.bsEn).toBe('2083-01-01 B.S.');
+    expect(newYear2083.bsNe).toBe('२०८३-०१-०१ वि.सं.');
+  });
+
+  it('generates a real application/pdf Blob for A4 WhatsApp sharing', async () => {
+    const { renderBillPdfBlob } = await import('../utils/receiptImageGenerator');
+    const settings = makeSettings({
+      printer: { paperSize: 'A4', connectionType: 'browser', autoPrint: false },
+    });
+    const bill = makeBill({ customerName: 'Hari Prasad', customerPhone: '9800112233' });
+
+    const blob = await renderBillPdfBlob(bill, settings, 'A4');
+    expect(blob).not.toBeNull();
+    if (!blob) throw new Error('Expected PDF blob');
+    expect(blob.type).toBe('application/pdf');
+    expect(blob.size).toBeGreaterThan(100);
+
+    const header = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || '').slice(0, 5));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob.slice(0, 5));
+    });
+    expect(header).toBe('%PDF-');
+  });
+
+  it('injects exact A4 portrait @page CSS rule on direct A4 print', async () => {
+    const printSpy = vi.fn();
+    Object.defineProperty(window, 'print', {
+      value: printSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    const settings = makeSettings({
+      printer: { paperSize: 'A4', connectionType: 'browser', autoPrint: false },
+    });
+    const res = await printBill(makeBill(), settings);
+
+    expect(res.success).toBe(true);
+    expect(document.body.dataset.printPaper).toBe('A4');
+    const styleEl = document.getElementById('kirana-dynamic-page-style');
+    expect(styleEl).not.toBeNull();
+    expect(styleEl?.textContent).toContain('size: A4 portrait');
+    expect(styleEl?.textContent).toContain('margin: 8mm');
+  });
 });
+
+

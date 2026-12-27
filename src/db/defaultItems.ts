@@ -92,6 +92,7 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   shopNameEn: 'MY KIRANA STORE',
   shopNameNe: 'किराना पसल',
   address: 'Kathmandu, Nepal',
+  addressNe: 'काठमाडौँ, नेपाल',
   phone: '',
   panVatNumber: '',
   currency: 'NPR',

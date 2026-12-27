@@ -2,6 +2,8 @@ import { openDB, deleteDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
   Bill,
   BillLineItem,
+  Customer,
+  CustomerPayment,
   DailySalesSummary,
   GroceryItem,
   Language,
@@ -9,7 +11,7 @@ import type {
   ShopSettings,
 } from '../types';
 import {
-  calculateBillTotals,
+  calculateBillTotalsWithTax,
   computeDailySalesSummary,
   roundCurrency,
 } from '../utils/calculator';
@@ -17,7 +19,7 @@ import { formatBillNumber, toLocalDateKey } from '../utils/formatters';
 import { DEFAULT_GROCERY_ITEMS, DEFAULT_SHOP_SETTINGS } from './defaultItems';
 
 export const DB_NAME = 'my-kirana-bill-db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 interface MetaEntry {
   key: 'lastBillSequence' | 'seeded';
@@ -45,6 +47,22 @@ export interface KiranaBillDBSchema extends DBSchema {
   meta: {
     key: 'lastBillSequence' | 'seeded';
     value: MetaEntry;
+  };
+  customers: {
+    key: string;
+    value: Customer;
+    indexes: {
+      'by-nameEn': string;
+      'by-phone': string;
+    };
+  };
+  customerPayments: {
+    key: string;
+    value: CustomerPayment;
+    indexes: {
+      'by-customerId': string;
+      'by-dateKey': string;
+    };
   };
 }
 
@@ -80,6 +98,18 @@ export async function getDatabase(): Promise<IDBPDatabase<KiranaBillDBSchema>> {
 
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta', { keyPath: 'key' });
+        }
+
+        if (!db.objectStoreNames.contains('customers')) {
+          const customerStore = db.createObjectStore('customers', { keyPath: 'id' });
+          customerStore.createIndex('by-nameEn', 'nameEn');
+          customerStore.createIndex('by-phone', 'phone');
+        }
+
+        if (!db.objectStoreNames.contains('customerPayments')) {
+          const paymentStore = db.createObjectStore('customerPayments', { keyPath: 'id' });
+          paymentStore.createIndex('by-customerId', 'customerId');
+          paymentStore.createIndex('by-dateKey', 'dateKey');
         }
       },
     });
@@ -147,11 +177,26 @@ export async function initDatabase(): Promise<void> {
   return initPromise;
 }
 
+const DEFAULT_ITEM_ID_SET = new Set(DEFAULT_GROCERY_ITEMS.map((item) => item.id));
+
 export async function getAllItems(): Promise<GroceryItem[]> {
   await initDatabase();
   const db = await getDatabase();
   const items = await db.getAll('items');
-  return items.sort((a, b) => a.createdAt - b.createdAt || a.nameEn.localeCompare(b.nameEn));
+  // Put user-added items at the very top (newest first) so newly added items
+  // immediately appear at the top of Manage Items & New Bill, followed by
+  // default seeded items in their original order.
+  return items.sort((a, b) => {
+    const aIsDefault = DEFAULT_ITEM_ID_SET.has(a.id);
+    const bIsDefault = DEFAULT_ITEM_ID_SET.has(b.id);
+    if (aIsDefault !== bIsDefault) {
+      return aIsDefault ? 1 : -1;
+    }
+    if (!aIsDefault && !bIsDefault) {
+      return b.createdAt - a.createdAt || a.nameEn.localeCompare(b.nameEn);
+    }
+    return a.createdAt - b.createdAt || a.nameEn.localeCompare(b.nameEn);
+  });
 }
 
 export async function saveItem(
@@ -164,12 +209,29 @@ export async function saveItem(
   const existing = item.id ? await db.get('items', item.id) : undefined;
   const trimmedBarcode = item.barcode?.trim();
 
+  const ppb =
+    item.unit === 'Box' &&
+    typeof item.piecesPerBox === 'number' &&
+    Number.isFinite(item.piecesPerBox) &&
+    item.piecesPerBox > 0
+      ? Math.round(item.piecesPerBox)
+      : undefined;
+  const pp =
+    item.unit === 'Box' &&
+    typeof item.piecePrice === 'number' &&
+    Number.isFinite(item.piecePrice) &&
+    item.piecePrice > 0
+      ? roundCurrency(item.piecePrice)
+      : undefined;
+
   const record: GroceryItem = {
     id: existing ? existing.id : item.id || generateId('item'),
     nameEn: item.nameEn.trim(),
     nameNe: item.nameNe.trim(),
     price: roundCurrency(Math.max(0, item.price)),
     unit: item.unit,
+    ...(ppb ? { piecesPerBox: ppb } : {}),
+    ...(pp ? { piecePrice: pp } : {}),
     ...(trimmedBarcode ? { barcode: trimmedBarcode } : {}),
     createdAt: existing ? existing.createdAt : now,
     updatedAt: now,
@@ -190,9 +252,20 @@ export interface CreateBillInput {
   discount: number;
   discountType?: 'amount' | 'percent';
   discountValue?: number;
+  vatEnabled?: boolean;
+  vatRate?: number;
+  roundToWhole?: boolean;
   paymentMethod: PaymentMethod;
+  customerId?: string;
+  paidAmount?: number;
+  cashReceived?: number;
+  changeReturned?: number;
+  receivedCurrency?: 'NPR' | 'INR';
+  receivedInrAmount?: number;
+  exchangeBatta?: number;
   customerName?: string;
   customerPhone?: string;
+  customerPanVat?: string;
   language: Language;
   createdAt?: number;
 }
@@ -214,6 +287,9 @@ export async function createBill(input: CreateBillInput): Promise<Bill> {
     quantityUnit: line.quantityUnit,
     rate: roundCurrency(line.rate),
     rateUnit: line.rateUnit,
+    ...(line.piecesPerBox && line.piecesPerBox > 0
+      ? { piecesPerBox: Math.round(line.piecesPerBox) }
+      : {}),
     amount: roundCurrency(line.amount),
     ...(line.isCustom ? { isCustom: true } : {}),
   }));
@@ -222,16 +298,22 @@ export async function createBill(input: CreateBillInput): Promise<Bill> {
   const effectiveDiscountValue =
     input.discountValue !== undefined ? input.discountValue : input.discount;
 
-  const { subtotal, discount, total } = calculateBillTotals(
+  const vatEnabled = Boolean(input.vatEnabled);
+  const vatRate = vatEnabled ? (input.vatRate ?? 13) : 0;
+  const calc = calculateBillTotalsWithTax(
     normalizedItems,
     effectiveDiscountValue,
     effectiveDiscountType,
+    vatEnabled,
+    vatRate,
+    Boolean(input.roundToWhole),
   );
 
   const createdAt = input.createdAt ?? Date.now();
   const dateKey = toLocalDateKey(createdAt);
   const trimmedCustomerName = input.customerName?.trim();
   const trimmedCustomerPhone = input.customerPhone?.trim();
+  const trimmedCustomerPanVat = input.customerPanVat?.trim();
 
   const tx = db.transaction(['bills', 'meta'], 'readwrite');
   const billsStore = tx.objectStore('bills');
@@ -245,6 +327,58 @@ export async function createBill(input: CreateBillInput): Promise<Bill> {
   const nextSeq = currentSeq + 1;
   const billNumber = formatBillNumber(nextSeq);
 
+  const trimmedCustomerId = input.customerId?.trim();
+  const isCredit = input.paymentMethod === 'CREDIT';
+  const paidAmount = isCredit
+    ? roundCurrency(
+        Math.max(
+          0,
+          Math.min(
+            calc.total,
+            typeof input.paidAmount === 'number' && Number.isFinite(input.paidAmount)
+              ? input.paidAmount
+              : 0,
+          ),
+        ),
+      )
+    : undefined;
+  const dueAmount = isCredit
+    ? roundCurrency(Math.max(0, calc.total - (paidAmount ?? 0)))
+    : undefined;
+
+  const hasCashReceived =
+    !isCredit &&
+    typeof input.cashReceived === 'number' &&
+    Number.isFinite(input.cashReceived) &&
+    input.cashReceived > 0;
+  const normalizedCashReceived = hasCashReceived
+    ? roundCurrency(input.cashReceived!)
+    : undefined;
+  const normalizedChangeReturned = hasCashReceived
+    ? roundCurrency(
+        typeof input.changeReturned === 'number' && Number.isFinite(input.changeReturned)
+          ? Math.max(0, input.changeReturned)
+          : Math.max(0, (normalizedCashReceived ?? 0) - calc.total),
+      )
+    : undefined;
+  const normalizedReceivedCurrency =
+    hasCashReceived && (input.receivedCurrency === 'INR' || input.receivedCurrency === 'NPR')
+      ? input.receivedCurrency
+      : undefined;
+  const normalizedReceivedInr =
+    normalizedReceivedCurrency === 'INR' &&
+    typeof input.receivedInrAmount === 'number' &&
+    Number.isFinite(input.receivedInrAmount) &&
+    input.receivedInrAmount > 0
+      ? roundCurrency(input.receivedInrAmount)
+      : undefined;
+  const normalizedExchangeBatta =
+    normalizedReceivedCurrency === 'INR' &&
+    typeof input.exchangeBatta === 'number' &&
+    Number.isFinite(input.exchangeBatta)
+      ? roundCurrency(input.exchangeBatta)
+      : undefined;
+
   const bill: Bill = {
     id: generateId('bill'),
     billNumber,
@@ -252,14 +386,39 @@ export async function createBill(input: CreateBillInput): Promise<Bill> {
     createdAt,
     dateKey,
     items: normalizedItems,
-    subtotal,
-    discount,
+    subtotal: calc.subtotal,
+    discount: calc.discount,
     ...(input.discountType ? { discountType: input.discountType } : {}),
     ...(input.discountValue !== undefined ? { discountValue: input.discountValue } : {}),
-    total,
+    ...(vatEnabled
+      ? {
+          vatEnabled: true,
+          vatRate: calc.vatRate,
+          taxableAmount: calc.taxableAmount,
+          vatAmount: calc.vatAmount,
+        }
+      : {}),
+    ...(calc.roundOff !== 0 ? { roundOff: calc.roundOff } : {}),
+    total: calc.total,
     paymentMethod: input.paymentMethod,
+    ...(trimmedCustomerId ? { customerId: trimmedCustomerId } : {}),
+    ...(isCredit ? { paidAmount, dueAmount } : {}),
+    ...(normalizedCashReceived !== undefined
+      ? {
+          cashReceived: normalizedCashReceived,
+          changeReturned: normalizedChangeReturned ?? 0,
+        }
+      : {}),
+    ...(normalizedReceivedCurrency ? { receivedCurrency: normalizedReceivedCurrency } : {}),
+    ...(normalizedReceivedInr !== undefined
+      ? { receivedInrAmount: normalizedReceivedInr }
+      : {}),
+    ...(normalizedExchangeBatta !== undefined
+      ? { exchangeBatta: normalizedExchangeBatta }
+      : {}),
     ...(trimmedCustomerName ? { customerName: trimmedCustomerName } : {}),
     ...(trimmedCustomerPhone ? { customerPhone: trimmedCustomerPhone } : {}),
+    ...(trimmedCustomerPanVat ? { customerPanVat: trimmedCustomerPanVat } : {}),
     language: input.language,
   };
 
@@ -326,17 +485,24 @@ export async function getShopSettings(): Promise<ShopSettings> {
 export async function saveShopSettings(settings: ShopSettings): Promise<ShopSettings> {
   await initDatabase();
   const db = await getDatabase();
+  const trimmedAddressNe = settings.addressNe?.trim();
+  const rawPaperSize = settings.printer?.paperSize;
+  const paperSize =
+    rawPaperSize === '80mm' || rawPaperSize === 'A4' ? rawPaperSize : '58mm';
+
   const normalized: ShopSettings = {
     id: 'shop_settings',
     shopNameEn: settings.shopNameEn.trim() || DEFAULT_SHOP_SETTINGS.shopNameEn,
     shopNameNe: settings.shopNameNe.trim(),
     address: settings.address.trim(),
+    ...(trimmedAddressNe ? { addressNe: trimmedAddressNe } : {}),
     phone: settings.phone.trim(),
     panVatNumber: settings.panVatNumber.trim(),
     currency: 'NPR',
     defaultLanguage: settings.defaultLanguage === 'ne' ? 'ne' : 'en',
+    ...(settings.defaultVatEnabled ? { defaultVatEnabled: true } : {}),
     printer: {
-      paperSize: settings.printer?.paperSize === '80mm' ? '80mm' : '58mm',
+      paperSize,
       connectionType:
         settings.printer?.connectionType === 'bluetooth' ||
         settings.printer?.connectionType === 'network'
@@ -370,6 +536,109 @@ export async function getLastBillSequence(): Promise<number> {
   return entry && typeof entry.value === 'number' && Number.isFinite(entry.value)
     ? entry.value
     : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Customer Accounts & Credit / Udhar Payments (ग्राहक बाँकी खाता)
+// ---------------------------------------------------------------------------
+
+export async function getAllCustomers(): Promise<Customer[]> {
+  await initDatabase();
+  const db = await getDatabase();
+  const list = await db.getAll('customers');
+  return list.sort((a, b) => a.nameEn.localeCompare(b.nameEn) || a.createdAt - b.createdAt);
+}
+
+export async function saveCustomer(
+  customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+): Promise<Customer> {
+  await initDatabase();
+  const db = await getDatabase();
+  const now = Date.now();
+  const existing = customer.id ? await db.get('customers', customer.id) : undefined;
+
+  const trimmedEn = customer.nameEn.trim();
+  const trimmedNe = customer.nameNe.trim();
+  const trimmedPhone = customer.phone?.trim();
+  const trimmedAddress = customer.address?.trim();
+  const trimmedPanVat = customer.panVat?.trim();
+  const trimmedNote = customer.note?.trim();
+
+  if (!trimmedEn && !trimmedNe) {
+    throw new Error('Customer name is required.');
+  }
+
+  const record: Customer = {
+    id: existing ? existing.id : customer.id || generateId('cust'),
+    nameEn: trimmedEn || trimmedNe,
+    nameNe: trimmedNe,
+    ...(trimmedPhone ? { phone: trimmedPhone } : {}),
+    ...(trimmedAddress ? { address: trimmedAddress } : {}),
+    ...(trimmedPanVat ? { panVat: trimmedPanVat } : {}),
+    ...(trimmedNote ? { note: trimmedNote } : {}),
+    createdAt: existing ? existing.createdAt : now,
+    updatedAt: now,
+  };
+
+  await db.put('customers', record);
+  return record;
+}
+
+export async function getAllCustomerPayments(): Promise<CustomerPayment[]> {
+  await initDatabase();
+  const db = await getDatabase();
+  const list = await db.getAll('customerPayments');
+  return list.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function getPaymentsByCustomer(customerId: string): Promise<CustomerPayment[]> {
+  await initDatabase();
+  const db = await getDatabase();
+  const list = await db.getAllFromIndex('customerPayments', 'by-customerId', customerId);
+  return list.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export interface AddCustomerPaymentInput {
+  customerId: string;
+  amount: number;
+  method: 'CASH' | 'QR' | 'CARD' | 'OTHER';
+  note?: string;
+  createdAt?: number;
+}
+
+export async function addCustomerPayment(
+  input: AddCustomerPaymentInput,
+): Promise<CustomerPayment> {
+  if (!input.customerId?.trim()) {
+    throw new Error('Customer is required for recording a payment.');
+  }
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    throw new Error('Payment amount must be greater than zero.');
+  }
+
+  await initDatabase();
+  const db = await getDatabase();
+  const createdAt = input.createdAt ?? Date.now();
+  const trimmedNote = input.note?.trim();
+
+  const record: CustomerPayment = {
+    id: generateId('cpay'),
+    customerId: input.customerId.trim(),
+    amount: roundCurrency(input.amount),
+    method: input.method,
+    dateKey: toLocalDateKey(createdAt),
+    createdAt,
+    ...(trimmedNote ? { note: trimmedNote } : {}),
+  };
+
+  await db.put('customerPayments', record);
+  return record;
+}
+
+export async function deleteCustomerPayment(id: string): Promise<void> {
+  await initDatabase();
+  const db = await getDatabase();
+  await db.delete('customerPayments', id);
 }
 
 /**

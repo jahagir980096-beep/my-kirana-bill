@@ -1,15 +1,22 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Copy, FileDown, MessageCircle, PlusCircle, Printer, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  FileDown,
+  MessageCircle,
+  PlusCircle,
+  Printer,
+  X,
+} from 'lucide-react';
 import type { Bill, PaperSize, ShopSettings } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { printBill } from '../printer/printerService';
 import {
-  formatDateDDMMYYYY,
-  formatNPR,
-  formatQuantity,
-  formatRs,
-  formatTimeHHMM,
-} from '../utils/formatters';
+  buildWhatsAppBillText,
+  renderBillImageBlob,
+  renderBillPdfBlob,
+} from '../utils/receiptImageGenerator';
 import { ReceiptView } from './ReceiptView';
 import { tr } from './uiHelpers';
 
@@ -26,58 +33,128 @@ interface BillReceiptModalProps {
 function formatWhatsAppPhone(rawPhone?: string): string {
   const digits = (rawPhone || '').replace(/\D+/g, '');
   if (!digits) return '';
+  if (digits.startsWith('00977') || digits.startsWith('0091')) {
+    return digits.slice(2);
+  }
+  if (digits.startsWith('977') && digits.length >= 12) {
+    return digits;
+  }
+  if (digits.startsWith('91') && digits.length === 12) {
+    return digits;
+  }
   if (digits.length === 10 && digits.startsWith('9')) {
     return `977${digits}`;
-  }
-  if (digits.startsWith('00977')) {
-    return digits.slice(2);
   }
   return digits;
 }
 
-function formatRateCompact(rate: number): string {
-  const fixed = rate.toFixed(2);
-  return fixed.endsWith('.00') ? rate.toFixed(0) : fixed;
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-function buildWhatsAppBillText(bill: Bill, settings: ShopSettings): string {
-  const lines: string[] = [];
-  const shopHeader = [settings.shopNameNe, settings.shopNameEn].filter(Boolean).join(' / ');
-  lines.push(`*${shopHeader || 'MY KIRANA STORE'}*`);
-  if (settings.address) lines.push(settings.address);
-  if (settings.phone) lines.push(`फोन / Phone: ${settings.phone}`);
-  if (settings.panVatNumber) lines.push(`PAN/VAT: ${settings.panVatNumber}`);
-  lines.push('------------------------');
-  lines.push(`बिल नं. / Bill No: *#${bill.billNumber}*`);
-  lines.push(`मिति / Date: ${formatDateDDMMYYYY(bill.createdAt)} ${formatTimeHHMM(bill.createdAt)}`);
-  if (bill.customerName) lines.push(`खरीददार / Customer: ${bill.customerName}`);
-  if (bill.customerPhone) lines.push(`फोन / Phone: ${bill.customerPhone}`);
-  lines.push('------------------------');
-  bill.items.forEach((item, idx) => {
-    const name =
-      item.nameEn && item.nameNe && item.nameEn !== item.nameNe
-        ? `${item.nameEn} (${item.nameNe})`
-        : item.nameEn || item.nameNe;
-    const qty = formatQuantity(item.quantity, item.quantityUnit, 'en');
-    const rate = `Rs.${formatRateCompact(item.rate)}/${item.rateUnit}`;
-    lines.push(`${idx + 1}. *${name}*`);
-    lines.push(`   ${qty} × ${rate} = ${formatRs(item.amount)}`);
-  });
-  lines.push('------------------------');
-  lines.push(`कुल जम्मा / Subtotal: ${formatRs(bill.subtotal)}`);
-  if (bill.discount > 0) {
-    const discLabel =
-      bill.discountType === 'percent' && bill.discountValue
-        ? `छुट / Discount (${bill.discountValue}%)`
-        : 'छुट / Discount';
-    lines.push(`${discLabel}: -${formatRs(bill.discount)}`);
+function openExternalLink(url: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+export async function shareBillDirectToWhatsApp(
+  bill: Bill,
+  settings: ShopSettings,
+  paperSize: PaperSize,
+  language: 'en' | 'ne',
+): Promise<{ type: 'success' | 'error'; message: string } | null> {
+  const isA4Selected = paperSize === 'A4';
+  const effectiveSettings: ShopSettings = {
+    ...settings,
+    printer: { ...settings.printer, paperSize },
+  };
+  const formatLabel = isA4Selected ? 'A4' : paperSize;
+  const textBody = buildWhatsAppBillText(bill, effectiveSettings, paperSize);
+  const isPdfShare = isA4Selected;
+  const filename = isPdfShare
+    ? `Bill-${bill.billNumber}-A4.pdf`
+    : `Bill-${bill.billNumber}-${formatLabel}.png`;
+  const mimeType = isPdfShare ? 'application/pdf' : 'image/png';
+
+  try {
+    const blob = isPdfShare
+      ? await renderBillPdfBlob(bill, effectiveSettings, 'A4')
+      : await renderBillImageBlob(bill, effectiveSettings, paperSize);
+
+    // 1. Mobile / supported browsers: share the actual A4 PDF or Thermal PNG directly to WhatsApp
+    if (blob && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const file = new File([blob], filename, { type: mimeType });
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `Bill #${bill.billNumber} (${formatLabel})`,
+            text: textBody,
+            files: [file],
+          });
+          return {
+            type: 'success',
+            message: tr(
+              language,
+              isPdfShare ? 'A4 PDF bill shared on WhatsApp!' : `${formatLabel} bill image shared!`,
+              isPdfShare ? 'A4 PDF बिल WhatsApp मा सेयर भयो!' : `${formatLabel} बिल फोटो सेयर भयो!`,
+            ),
+          };
+        }
+      } catch (shareErr) {
+        if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+          return null;
+        }
+      }
+    }
+
+    // 2. Desktop / fallback: auto-download A4 PDF (or Thermal PNG) + open WhatsApp directly to customer's number
+    if (blob) {
+      triggerBlobDownload(blob, filename);
+    }
+
+    const phone = formatWhatsAppPhone(bill.customerPhone);
+    const encodedText = encodeURIComponent(textBody);
+    const url = phone
+      ? `https://wa.me/${phone}?text=${encodedText}`
+      : `https://wa.me/?text=${encodedText}`;
+    openExternalLink(url);
+
+    return {
+      type: 'success',
+      message: blob
+        ? tr(
+            language,
+            `Opening WhatsApp + saved ${filename} to attach directly!`,
+            `WhatsApp खुल्दैछ र ${filename} सेभ भयो (सिधै attach गरी पठाउनुहोस्)!`,
+          )
+        : tr(
+            language,
+            `Opening WhatsApp with ${formatLabel} bill...`,
+            `${formatLabel} बिलसहित WhatsApp खुल्दैछ...`,
+          ),
+    };
+  } catch {
+    return {
+      type: 'error',
+      message: tr(
+        language,
+        'Could not open WhatsApp. Please use Copy Bill.',
+        'WhatsApp खोल्न सकिएन। बिल कपी गर्नुहोस्।',
+      ),
+    };
   }
-  lines.push(`*जम्मा रकम / TOTAL: ${formatNPR(bill.total)}*`);
-  lines.push(`भुक्तानी / Payment: ${bill.paymentMethod}`);
-  lines.push('------------------------');
-  lines.push('धन्यवाद! फेरि आउनुहोला।');
-  lines.push('Thank you! Visit again.');
-  return lines.join('\n');
 }
 
 export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
@@ -90,11 +167,16 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
 }) => {
   const { language } = useI18n();
   const [printing, setPrinting] = useState(false);
+  const [sharingWa, setSharingWa] = useState(false);
+  const defaultThermalSize: PaperSize =
+    settings.printer.paperSize === '80mm' ? '80mm' : '58mm';
   const [paperSize, setPaperSize] = useState<PaperSize>(settings.printer.paperSize || '58mm');
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(initialPrintFeedback);
+
+  const isA4Selected = paperSize === 'A4';
 
   const effectiveSettings: ShopSettings = {
     ...settings,
@@ -146,34 +228,57 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
     }
   };
 
-  const handleSendWhatsApp = () => {
-    const phone = formatWhatsAppPhone(bill.customerPhone);
-    const text = encodeURIComponent(buildWhatsAppBillText(bill, effectiveSettings));
-    const url = phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+  const handleSendWhatsApp = async () => {
+    setSharingWa(true);
+    setFeedback(null);
     try {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      const result = await shareBillDirectToWhatsApp(bill, settings, paperSize, language);
+      if (result) {
+        setFeedback(result);
+      }
+    } finally {
+      setSharingWa(false);
+    }
+  };
+
+  const handleDownloadBillFile = async () => {
+    setSharingWa(true);
+    const formatLabel = isA4Selected ? 'A4' : paperSize;
+    const isPdf = isA4Selected;
+    const filename = isPdf
+      ? `Bill-${bill.billNumber}-A4.pdf`
+      : `Bill-${bill.billNumber}-${formatLabel}.png`;
+    try {
+      const blob = isPdf
+        ? await renderBillPdfBlob(bill, effectiveSettings, 'A4')
+        : await renderBillImageBlob(bill, effectiveSettings, paperSize);
+      if (!blob) {
+        setFeedback({
+          type: 'error',
+          message: tr(
+            language,
+            'Could not create bill file in this browser.',
+            'यस ब्राउजरमा बिल फाइल बनाउन सकिएन।',
+          ),
+        });
+        return;
+      }
+      triggerBlobDownload(blob, filename);
       setFeedback({
         type: 'success',
         message: tr(
           language,
-          phone ? 'Opening WhatsApp for customer...' : 'Opening WhatsApp...',
-          'WhatsApp खुल्दैछ...',
+          `Saved ${filename}! Ready to send on WhatsApp.`,
+          `${filename} डाउनलोड भयो! अब WhatsApp मा पठाउन सक्नुहुन्छ।`,
         ),
       });
-    } catch {
-      setFeedback({
-        type: 'error',
-        message: tr(
-          language,
-          'Could not open WhatsApp. Please use Copy Bill.',
-          'WhatsApp खोल्न सकिएन। बिल कपी गर्नुहोस्।',
-        ),
-      });
+    } finally {
+      setSharingWa(false);
     }
   };
 
   const handleCopyBillText = async () => {
-    const text = buildWhatsAppBillText(bill, effectiveSettings);
+    const text = buildWhatsAppBillText(bill, effectiveSettings, paperSize);
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
@@ -191,8 +296,8 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
         type: 'success',
         message: tr(
           language,
-          'Bill copied! Paste it in WhatsApp.',
-          'बिल कपी भयो! WhatsApp मा पेस्ट गर्नुहोस्।',
+          `${isA4Selected ? 'A4' : paperSize} bill copied! Paste it in WhatsApp.`,
+          `${isA4Selected ? 'A4' : paperSize} बिल कपी भयो! WhatsApp मा पेस्ट गर्नुहोस्।`,
         ),
       });
     } catch {
@@ -253,6 +358,7 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
               <button
                 key={size}
                 type="button"
+                data-testid={`receipt-paper-${size}`}
                 onClick={() => setPaperSize(size)}
                 className={`px-3 py-1 rounded-full text-xs font-bold border ${
                   paperSize === size
@@ -295,7 +401,7 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
               type="button"
               onClick={handlePrintConfigured}
               disabled={printing}
-              className="min-h-[48px] px-4 rounded-xl bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:opacity-60 text-white font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
+              className="min-h-[46px] px-4 rounded-xl bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:opacity-60 text-white font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
             >
               <Printer className="w-5 h-5" />
               {isNewBillSuccess
@@ -307,40 +413,91 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
               type="button"
               onClick={handleBrowserPrintPdf}
               disabled={printing}
-              className="min-h-[48px] px-4 rounded-xl border-2 border-green-700 bg-white hover:bg-green-50 active:bg-green-100 disabled:opacity-60 text-green-800 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
+              className="min-h-[46px] px-4 rounded-xl border-2 border-green-700 bg-white hover:bg-green-50 active:bg-green-100 disabled:opacity-60 text-green-800 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
             >
               <FileDown className="w-5 h-5" />
               {tr(language, 'Print / Save PDF', 'प्रिन्ट / PDF सुरक्षित')}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <button
-              type="button"
-              onClick={handleSendWhatsApp}
-              data-testid="receipt-whatsapp-btn"
-              className="sm:col-span-2 min-h-[46px] px-4 rounded-xl bg-[#25D366] hover:brightness-95 text-white font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2"
-            >
-              <MessageCircle className="w-5 h-5" />
-              {tr(language, 'Send on WhatsApp', 'WhatsApp मा पठाउनुहोस्')}
-            </button>
+          {/* WhatsApp Format Selection (A4 Size vs Thermal 58mm/80mm) */}
+          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-950">
+                {tr(language, 'WhatsApp Bill Format:', 'WhatsApp बिल साइज छान्नुहोस्:')}
+              </span>
+              <div className="inline-flex rounded-lg bg-white border border-emerald-200 p-0.5 gap-1">
+                <button
+                  type="button"
+                  data-testid="whatsapp-format-A4"
+                  onClick={() => setPaperSize('A4')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                    isA4Selected
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  {tr(language, 'A4 PDF Bill', 'A4 PDF बिल')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="whatsapp-format-thermal"
+                  onClick={() => setPaperSize(defaultThermalSize)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                    !isA4Selected
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  {tr(language, `Thermal (${isA4Selected ? defaultThermalSize : paperSize})`, `थर्मल (${isA4Selected ? defaultThermalSize : paperSize})`)}
+                </button>
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleCopyBillText}
-              data-testid="receipt-copy-btn"
-              className="min-h-[46px] px-4 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm inline-flex items-center justify-center gap-2"
-            >
-              <Copy className="w-4 h-4" />
-              {tr(language, 'Copy Bill', 'बिल कपी')}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={handleSendWhatsApp}
+                disabled={sharingWa}
+                data-testid="receipt-whatsapp-btn"
+                className="sm:col-span-2 min-h-[44px] px-4 rounded-xl bg-[#25D366] hover:brightness-95 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-5 h-5" />
+                {isA4Selected
+                  ? tr(language, 'Send A4 PDF on WhatsApp', 'A4 PDF WhatsApp मा पठाउनुहोस्')
+                  : tr(language, `Send ${paperSize} Bill on WhatsApp`, `${paperSize} बिल WhatsApp मा पठाउनुहोस्`)}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadBillFile}
+                disabled={sharingWa}
+                data-testid="receipt-download-image-btn"
+                className="min-h-[44px] px-3 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-100/60 text-emerald-900 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-4 h-4" />
+                {isA4Selected
+                  ? tr(language, 'Save A4 PDF', 'A4 PDF सेभ')
+                  : tr(language, 'Save PNG', 'फोटो सेभ')}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyBillText}
+                data-testid="receipt-copy-btn"
+                className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <Copy className="w-4 h-4" />
+                {tr(language, 'Copy Bill', 'बिल कपी')}
+              </button>
+            </div>
           </div>
 
           {isNewBillSuccess && onStartNewBill ? (
             <button
               type="button"
               onClick={onStartNewBill}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base inline-flex items-center justify-center gap-2"
             >
               <PlusCircle className="w-5 h-5" />
               {tr(language, 'Start New Bill', 'नयाँ बिल सुरु गर्नुहोस्')}

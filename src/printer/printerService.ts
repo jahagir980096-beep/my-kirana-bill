@@ -245,9 +245,28 @@ async function printViaNetwork(bill: Bill, settings: ShopSettings): Promise<Prin
   }
 }
 
+function ensureDynamicPrintPageStyle(paperSize: ShopSettings['printer']['paperSize']): void {
+  if (typeof document === 'undefined' || !document.head) return;
+  const styleId = 'kirana-dynamic-page-style';
+  let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = styleId;
+    document.head.appendChild(styleEl);
+  }
+  if (paperSize === 'A4') {
+    styleEl.textContent = '@page { size: A4 portrait; margin: 8mm; }';
+  } else if (paperSize === '80mm') {
+    styleEl.textContent = '@page { size: 80mm auto; margin: 0; }';
+  } else {
+    styleEl.textContent = '@page { size: 58mm auto; margin: 0; }';
+  }
+}
+
 function printViaBrowser(settings: ShopSettings): PrintResult {
   if (typeof document !== 'undefined' && document.body) {
     document.body.dataset.printPaper = settings.printer.paperSize;
+    ensureDynamicPrintPageStyle(settings.printer.paperSize);
   }
 
   if (typeof window === 'undefined' || typeof window.print !== 'function') {

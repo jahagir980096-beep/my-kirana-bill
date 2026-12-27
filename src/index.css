@@ -50,6 +50,15 @@
   }
 }
 
+/* Disable iOS Safari / mobile browser auto-zoom on input focus (works even inside preview iframes) */
+@media screen and (max-width: 1024px), screen and (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl),
+  textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+  select:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl) {
+    font-size: 16px !important;
+  }
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -139,12 +148,18 @@
   }
 
   .thermal-receipt-print[data-paper="A4"] {
-    width: 210mm !important;
-    max-width: 210mm !important;
-    min-height: 297mm !important;
-    padding: 12mm 14mm !important;
-    font-size: 12.5px !important;
+    width: 194mm !important;
+    max-width: 194mm !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    padding: 8mm 10mm !important;
+    border: 2px solid #000000 !important;
+    font-family: 'Inter', 'Noto Sans Devanagari', 'Mangal', 'Lohit Devanagari', sans-serif !important;
+    font-size: 12px !important;
+    line-height: 1.35 !important;
     box-sizing: border-box !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
