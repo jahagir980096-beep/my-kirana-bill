@@ -1,0 +1,47 @@
+appId: com.mykiranabill.desktop
+productName: MY KIRANA BILL
+copyright: Copyright © 2026 MY KIRANA BILL
+
+directories:
+  output: release
+
+files:
+  - main.cjs
+  - preload.cjs
+  - package.json
+  - from: ../dist
+    to: dist
+    filter:
+      - "**/*"
+  - from: ../standalone
+    to: standalone
+    filter:
+      - index.html
+  - from: ../public
+    to: public
+    filter:
+      - icon-512.png
+      - icon-192.png
+      - icon.svg
+
+win:
+  icon: ../public/icon-512.png
+  requestedExecutionLevel: asInvoker
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: My-Kirana-Bill-Setup-${version}.exe
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: My Kirana Bill
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+
+portable:
+  artifactName: My-Kirana-Bill-Portable-${version}.exe

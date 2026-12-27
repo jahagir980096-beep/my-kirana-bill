@@ -1,0 +1,17 @@
+{
+  "name": "my-kirana-bill-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MY KIRANA BILL — Offline-First Nepal Grocery Shop Billing POS (Windows Desktop App)",
+  "main": "main.cjs",
+  "author": "MY KIRANA BILL",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis --config electron-builder.yml",
+    "build:win-portable": "electron-builder --win portable --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  }
+}

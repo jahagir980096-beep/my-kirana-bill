@@ -1,0 +1,360 @@
+import type {
+  BackupPayload,
+  Bill,
+  BillLineItem,
+  GroceryItem,
+  PaymentMethod,
+  ShopSettings,
+  UnitType,
+} from '../types';
+import { roundCurrency } from '../utils/calculator';
+import { DEFAULT_SHOP_SETTINGS } from './defaultItems';
+import {
+  getAllBills,
+  getAllItems,
+  getDatabase,
+  getLastBillSequence,
+  getShopSettings,
+  initDatabase,
+} from './database';
+
+const VALID_UNITS = new Set<UnitType>(['KG', 'Gram', 'Liter', 'ML', 'Piece', 'Packet']);
+const VALID_PAYMENTS = new Set<PaymentMethod>(['CASH', 'QR', 'CARD', 'OTHER']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateItem(raw: unknown, index: number): GroceryItem {
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid backup: item at index ${index} is not an object.`);
+  }
+  if (typeof raw.id !== 'string' || !raw.id.trim()) {
+    throw new Error(`Invalid backup: item at index ${index} is missing a valid id.`);
+  }
+  if (typeof raw.nameEn !== 'string') {
+    throw new Error(`Invalid backup: item at index ${index} is missing nameEn.`);
+  }
+  if (typeof raw.nameNe !== 'string') {
+    throw new Error(`Invalid backup: item at index ${index} is missing nameNe.`);
+  }
+  if (typeof raw.price !== 'number' || !Number.isFinite(raw.price) || raw.price < 0) {
+    throw new Error(`Invalid backup: item at index ${index} has an invalid price.`);
+  }
+  if (typeof raw.unit !== 'string' || !VALID_UNITS.has(raw.unit as UnitType)) {
+    throw new Error(`Invalid backup: item at index ${index} has an unsupported unit.`);
+  }
+
+  const now = Date.now();
+  return {
+    id: raw.id.trim(),
+    nameEn: raw.nameEn.trim(),
+    nameNe: raw.nameNe.trim(),
+    price: roundCurrency(raw.price),
+    unit: raw.unit as UnitType,
+    ...(typeof raw.barcode === 'string' && raw.barcode.trim()
+      ? { barcode: raw.barcode.trim() }
+      : {}),
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
+  };
+}
+
+function validateLineItem(raw: unknown, billIndex: number, lineIndex: number): BillLineItem {
+  if (!isRecord(raw)) {
+    throw new Error(
+      `Invalid backup: bill #${billIndex} line item #${lineIndex} is not an object.`,
+    );
+  }
+  if (
+    typeof raw.quantity !== 'number' ||
+    !Number.isFinite(raw.quantity) ||
+    typeof raw.rate !== 'number' ||
+    !Number.isFinite(raw.rate) ||
+    typeof raw.amount !== 'number' ||
+    !Number.isFinite(raw.amount)
+  ) {
+    throw new Error(
+      `Invalid backup: bill #${billIndex} line item #${lineIndex} has invalid numeric values.`,
+    );
+  }
+  if (
+    typeof raw.quantityUnit !== 'string' ||
+    !VALID_UNITS.has(raw.quantityUnit as UnitType) ||
+    typeof raw.rateUnit !== 'string' ||
+    !VALID_UNITS.has(raw.rateUnit as UnitType)
+  ) {
+    throw new Error(
+      `Invalid backup: bill #${billIndex} line item #${lineIndex} has invalid unit types.`,
+    );
+  }
+
+  return {
+    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `line-${billIndex}-${lineIndex}`,
+    ...(typeof raw.itemId === 'string' && raw.itemId.trim() ? { itemId: raw.itemId.trim() } : {}),
+    nameEn: typeof raw.nameEn === 'string' ? raw.nameEn : '',
+    nameNe: typeof raw.nameNe === 'string' ? raw.nameNe : '',
+    quantity: raw.quantity,
+    quantityUnit: raw.quantityUnit as UnitType,
+    rate: roundCurrency(raw.rate),
+    rateUnit: raw.rateUnit as UnitType,
+    amount: roundCurrency(raw.amount),
+    ...(raw.isCustom === true ? { isCustom: true } : {}),
+  };
+}
+
+function validateBill(raw: unknown, index: number): Bill {
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid backup: bill at index ${index} is not an object.`);
+  }
+  if (typeof raw.id !== 'string' || !raw.id.trim()) {
+    throw new Error(`Invalid backup: bill at index ${index} is missing id.`);
+  }
+  if (typeof raw.billNumber !== 'string' || !raw.billNumber.trim()) {
+    throw new Error(`Invalid backup: bill at index ${index} is missing billNumber.`);
+  }
+  if (
+    typeof raw.billSequence !== 'number' ||
+    !Number.isFinite(raw.billSequence) ||
+    raw.billSequence < 0
+  ) {
+    throw new Error(`Invalid backup: bill at index ${index} has invalid billSequence.`);
+  }
+  if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt)) {
+    throw new Error(`Invalid backup: bill at index ${index} has invalid createdAt.`);
+  }
+  if (typeof raw.dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.dateKey)) {
+    throw new Error(`Invalid backup: bill at index ${index} has invalid dateKey.`);
+  }
+  if (!Array.isArray(raw.items)) {
+    throw new Error(`Invalid backup: bill at index ${index} is missing items array.`);
+  }
+  if (
+    typeof raw.subtotal !== 'number' ||
+    !Number.isFinite(raw.subtotal) ||
+    typeof raw.discount !== 'number' ||
+    !Number.isFinite(raw.discount) ||
+    typeof raw.total !== 'number' ||
+    !Number.isFinite(raw.total)
+  ) {
+    throw new Error(`Invalid backup: bill at index ${index} has invalid totals.`);
+  }
+  if (
+    typeof raw.paymentMethod !== 'string' ||
+    !VALID_PAYMENTS.has(raw.paymentMethod as PaymentMethod)
+  ) {
+    throw new Error(`Invalid backup: bill at index ${index} has invalid paymentMethod.`);
+  }
+
+  return {
+    id: raw.id.trim(),
+    billNumber: raw.billNumber.trim(),
+    billSequence: Math.floor(raw.billSequence),
+    createdAt: raw.createdAt,
+    dateKey: raw.dateKey,
+    items: raw.items.map((line, lineIndex) => validateLineItem(line, index, lineIndex)),
+    subtotal: roundCurrency(raw.subtotal),
+    discount: roundCurrency(raw.discount),
+    ...(raw.discountType === 'amount' || raw.discountType === 'percent'
+      ? { discountType: raw.discountType }
+      : {}),
+    ...(typeof raw.discountValue === 'number' && Number.isFinite(raw.discountValue)
+      ? { discountValue: raw.discountValue }
+      : {}),
+    total: roundCurrency(raw.total),
+    paymentMethod: raw.paymentMethod as PaymentMethod,
+    ...(typeof raw.customerName === 'string' && raw.customerName.trim()
+      ? { customerName: raw.customerName.trim() }
+      : {}),
+    ...(typeof raw.customerPhone === 'string' && raw.customerPhone.trim()
+      ? { customerPhone: raw.customerPhone.trim() }
+      : {}),
+    language: raw.language === 'ne' ? 'ne' : 'en',
+  };
+}
+
+function validateSettings(raw: unknown): ShopSettings {
+  if (!isRecord(raw)) {
+    throw new Error('Invalid backup: missing settings object.');
+  }
+  const rawPrinter = isRecord(raw.printer) ? raw.printer : {};
+  return {
+    id: 'shop_settings',
+    shopNameEn:
+      typeof raw.shopNameEn === 'string' && raw.shopNameEn.trim()
+        ? raw.shopNameEn.trim()
+        : DEFAULT_SHOP_SETTINGS.shopNameEn,
+    shopNameNe: typeof raw.shopNameNe === 'string' ? raw.shopNameNe.trim() : '',
+    address: typeof raw.address === 'string' ? raw.address.trim() : '',
+    phone: typeof raw.phone === 'string' ? raw.phone.trim() : '',
+    panVatNumber: typeof raw.panVatNumber === 'string' ? raw.panVatNumber.trim() : '',
+    currency: 'NPR',
+    defaultLanguage: raw.defaultLanguage === 'ne' ? 'ne' : 'en',
+    printer: {
+      paperSize: rawPrinter.paperSize === '80mm' ? '80mm' : '58mm',
+      connectionType:
+        rawPrinter.connectionType === 'bluetooth' || rawPrinter.connectionType === 'network'
+          ? rawPrinter.connectionType
+          : 'browser',
+      ...(typeof rawPrinter.bluetoothAddress === 'string' && rawPrinter.bluetoothAddress.trim()
+        ? { bluetoothAddress: rawPrinter.bluetoothAddress.trim() }
+        : {}),
+      ...(typeof rawPrinter.bluetoothName === 'string' && rawPrinter.bluetoothName.trim()
+        ? { bluetoothName: rawPrinter.bluetoothName.trim() }
+        : {}),
+      ...(typeof rawPrinter.networkHost === 'string' && rawPrinter.networkHost.trim()
+        ? { networkHost: rawPrinter.networkHost.trim() }
+        : {}),
+      ...(typeof rawPrinter.networkPort === 'number' && Number.isFinite(rawPrinter.networkPort)
+        ? { networkPort: rawPrinter.networkPort }
+        : {}),
+      autoPrint: Boolean(rawPrinter.autoPrint),
+    },
+  };
+}
+
+/**
+ * Exports all settings, grocery items, bills, and sequence counter as pretty JSON.
+ */
+export async function exportBackupJson(): Promise<string> {
+  await initDatabase();
+  const [settings, items, bills, lastBillSequence] = await Promise.all([
+    getShopSettings(),
+    getAllItems(),
+    getAllBills(),
+    getLastBillSequence(),
+  ]);
+
+  const payload: BackupPayload = {
+    app: 'MY_KIRANA_BILL',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings,
+    items,
+    bills,
+    lastBillSequence,
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Parses and validates a MY KIRANA BILL JSON backup string.
+ * Throws a descriptive Error if the file is malformed or incompatible.
+ */
+export function parseAndValidateBackup(jsonString: string): BackupPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonString);
+  } catch {
+    throw new Error('Invalid backup file: could not parse JSON.');
+  }
+
+  if (!isRecord(parsed)) {
+    throw new Error('Invalid backup file: expected a JSON object.');
+  }
+  if (parsed.app !== 'MY_KIRANA_BILL') {
+    throw new Error(
+      'Invalid backup file: this file is not a MY KIRANA BILL backup (missing app identifier).',
+    );
+  }
+  if (typeof parsed.version !== 'number' || !Number.isFinite(parsed.version) || parsed.version < 1) {
+    throw new Error('Invalid backup file: invalid or missing version.');
+  }
+  if (!Array.isArray(parsed.items)) {
+    throw new Error('Invalid backup file: missing items array.');
+  }
+  if (!Array.isArray(parsed.bills)) {
+    throw new Error('Invalid backup file: missing bills array.');
+  }
+  if (
+    typeof parsed.lastBillSequence !== 'number' ||
+    !Number.isFinite(parsed.lastBillSequence) ||
+    parsed.lastBillSequence < 0
+  ) {
+    throw new Error('Invalid backup file: invalid lastBillSequence.');
+  }
+
+  const settings = validateSettings(parsed.settings);
+  const items = parsed.items.map((item, idx) => validateItem(item, idx));
+  const bills = parsed.bills.map((bill, idx) => validateBill(bill, idx));
+
+  return {
+    app: 'MY_KIRANA_BILL',
+    version: parsed.version,
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    settings,
+    items,
+    bills,
+    lastBillSequence: Math.floor(parsed.lastBillSequence),
+  };
+}
+
+/**
+ * Restores a validated JSON backup into IndexedDB.
+ * ALWAYS preserves all existing bills (merges by bill id and billNumber so no old bills are ever lost).
+ */
+export async function restoreBackupJson(
+  jsonString: string,
+  mode: 'merge' | 'replace_items_keep_bills' = 'merge',
+): Promise<{ itemsRestored: number; billsRestored: number; billsPreserved: number }> {
+  const backup = parseAndValidateBackup(jsonString);
+  await initDatabase();
+  const db = await getDatabase();
+
+  const tx = db.transaction(['items', 'bills', 'settings', 'meta'], 'readwrite');
+  const itemsStore = tx.objectStore('items');
+  const billsStore = tx.objectStore('bills');
+  const settingsStore = tx.objectStore('settings');
+  const metaStore = tx.objectStore('meta');
+
+  // 1. Update shop settings cleanly
+  await settingsStore.put(backup.settings);
+
+  // 2. Restore grocery items according to mode
+  if (mode === 'replace_items_keep_bills') {
+    await itemsStore.clear();
+  }
+  for (const item of backup.items) {
+    await itemsStore.put(item);
+  }
+  const itemsRestored = backup.items.length;
+
+  // 3. Merge bills — NEVER delete or overwrite existing bills
+  const existingBills = await billsStore.getAll();
+  const existingIds = new Set<string>(existingBills.map((b) => b.id));
+  const existingNumbers = new Set<string>(existingBills.map((b) => b.billNumber));
+  const billsPreserved = existingBills.length;
+
+  let maxSequence = backup.lastBillSequence;
+  const currentSeqEntry = await metaStore.get('lastBillSequence');
+  if (currentSeqEntry && typeof currentSeqEntry.value === 'number') {
+    maxSequence = Math.max(maxSequence, currentSeqEntry.value);
+  }
+  for (const b of existingBills) {
+    maxSequence = Math.max(maxSequence, b.billSequence);
+  }
+
+  let billsRestored = 0;
+  for (const bill of backup.bills) {
+    maxSequence = Math.max(maxSequence, bill.billSequence);
+    if (!existingIds.has(bill.id) && !existingNumbers.has(bill.billNumber)) {
+      await billsStore.put(bill);
+      existingIds.add(bill.id);
+      existingNumbers.add(bill.billNumber);
+      billsRestored += 1;
+    }
+  }
+
+  // 4. Update metadata so sequence never regresses and default seed stays marked done
+  await metaStore.put({ key: 'lastBillSequence', value: maxSequence });
+  await metaStore.put({ key: 'seeded', value: true });
+
+  await tx.done;
+
+  return {
+    itemsRestored,
+    billsRestored,
+    billsPreserved,
+  };
+}

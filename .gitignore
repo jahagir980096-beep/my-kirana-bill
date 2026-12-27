@@ -1,0 +1,10 @@
+node_modules/
+dist/
+android/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+electron/dist/
+electron/node_modules/

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="My Kirana Bill">
+  <rect width="512" height="512" rx="108" fill="#15803d" />
+  <rect x="24" y="24" width="464" height="464" rx="88" fill="none" stroke="#16a34a" stroke-width="10" opacity="0.55" />
+  <!-- White Receipt Body -->
+  <path
+    d="M140 96 C140 84 150 74 162 74 L350 74 C362 74 372 84 372 96 L372 422 L344 402 L316 422 L288 402 L260 422 L232 402 L204 422 L176 402 L140 422 Z"
+    fill="#ffffff"
+  />
+  <!-- Receipt Header Bar -->
+  <rect x="176" y="114" width="160" height="28" rx="14" fill="#15803d" />
+  <!-- Line Items -->
+  <rect x="176" y="174" width="112" height="18" rx="9" fill="#94a3b8" />
+  <rect x="304" y="174" width="32" height="18" rx="9" fill="#15803d" />
+
+  <rect x="176" y="214" width="96" height="18" rx="9" fill="#94a3b8" />
+  <rect x="292" y="214" width="44" height="18" rx="9" fill="#15803d" />
+
+  <rect x="176" y="254" width="120" height="18" rx="9" fill="#94a3b8" />
+  <rect x="308" y="254" width="28" height="18" rx="9" fill="#15803d" />
+
+  <!-- Divider -->
+  <line x1="176" y1="300" x2="336" y2="300" stroke="#cbd5e1" stroke-width="6" stroke-dasharray="10 8" stroke-linecap="round" />
+
+  <!-- Total Highlight & Checkmark Badge -->
+  <rect x="176" y="324" width="92" height="28" rx="12" fill="#16a34a" />
+  <circle cx="316" cy="338" r="24" fill="#15803d" />
+  <path d="M304 338 L313 347 L329 329" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
