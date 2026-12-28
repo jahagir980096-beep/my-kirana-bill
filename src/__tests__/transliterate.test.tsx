@@ -19,6 +19,9 @@ describe('Offline English → Nepali Transliteration', () => {
     expect(transliterateToNepali('New Road, Pokhara')).toBe('न्यूरोड, पोखरा');
     expect(transliterateToNepali('Hetauda-4, Makwanpur')).toBe('हेटौँडा-4, मकवानपुर');
     expect(transliterateToNepali('Birgunj, Parsa')).toBe('वीरगञ्ज, पर्सा');
+    expect(transliterateToNepali('Bhantabari')).toBe('भान्टाबारी');
+    expect(transliterateToNepali('Bhantabari, Sunsari')).toBe('भान्टाबारी, सुनसरी');
+    expect(transliterateToNepali('Bhanta Bari')).toBe('भान्टाबारी');
   });
 
   it('converts grocery items and handles phonetic fallback for unknown names', () => {

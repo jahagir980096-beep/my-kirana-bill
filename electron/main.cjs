@@ -610,14 +610,17 @@ function createMainWindow() {
     }
 
     closeConfirmDialogOpen = true;
+    const yesButtonLabel =
+      process.platform === 'win32' ? 'Yes, Backup && Close' : 'Yes, Backup & Close';
     void dialog
       .showMessageBox(win, {
         type: 'question',
         title: APP_TITLE,
-        message: 'Do you want to cancel / close MY KIRANA BILL?\nक्या आप MY KIRANA BILL बंद करना चाहते हैं?',
+        message:
+          'Do you want to cancel / close MY KIRANA BILL?\nके तपाईं MY KIRANA BILL बन्द गर्न चाहनुहुन्छ?',
         detail:
-          'Click "Yes, Backup & Close" to save a full automatic backup (JSON + ZIP) and exit safely.\nबंद करने से पहले पूरा पसल ब्याकअप (JSON + ZIP) अपने-आप सुरक्षित सेव होगा।',
-        buttons: ['Yes, Backup & Close', 'No, Cancel'],
+          'Click "Yes, Backup & Close" to save a full automatic backup (JSON + ZIP) and exit safely.\nबन्द गर्नुअघि सम्पूर्ण पसलको ब्याकअप (JSON + ZIP) स्वतः सुरक्षित रूपमा सेभ हुनेछ।',
+        buttons: [yesButtonLabel, 'No, Cancel'],
         defaultId: 0,
         cancelId: 1,
         noLink: true,

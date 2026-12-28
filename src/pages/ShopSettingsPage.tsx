@@ -71,6 +71,7 @@ import {
 } from '../utils/offlineUpdater';
 import type { AppPage } from '../components/uiHelpers';
 import { tr } from '../components/uiHelpers';
+import { NepalLocationPicker } from '../components/NepalLocationPicker';
 
 interface ShopSettingsPageProps {
   settings: ShopSettings;
@@ -226,6 +227,12 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
     const converted = transliterateToNepali(address);
     setAddressNe(converted);
     setAddressNeManual(false);
+  };
+
+  const handleApplyNepalAddress = (addressEnVal: string, addressNeVal: string) => {
+    setAddress(addressEnVal);
+    setAddressNe(addressNeVal);
+    setAddressNeManual(true);
   };
 
   const persistSettings = async (overrides?: {
@@ -1037,6 +1044,8 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
             />
           </div>
         </div>
+
+        <NepalLocationPicker onApply={handleApplyNepalAddress} />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
