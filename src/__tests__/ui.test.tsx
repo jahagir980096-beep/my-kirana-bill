@@ -150,10 +150,10 @@ describe('MY KIRANA BILL — UI Integration Tests', () => {
     // Receipt modal opens with exact thermal receipt details
     const receiptView = await screen.findByTestId('receipt-view');
     expect(receiptView).toHaveTextContent('0001');
-    expect(receiptView).toHaveTextContent('Rice (चामल)');
+    expect(receiptView).toHaveTextContent('RICE (चामल)');
     expect(receiptView).toHaveTextContent('250 Gram × Rs.100/KG');
-    expect(receiptView).toHaveTextContent('Dal (दाल)');
-    expect(receiptView).toHaveTextContent('Biscuit');
+    expect(receiptView).toHaveTextContent('DAL (दाल)');
+    expect(receiptView).toHaveTextContent('BISCUIT');
     expect(receiptView).toHaveTextContent('NPR 130');
     expect(receiptView).toHaveTextContent('CASH');
     expect(receiptView).toHaveTextContent('धन्यवाद!');

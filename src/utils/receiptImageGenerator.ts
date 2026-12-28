@@ -115,6 +115,9 @@ export function buildWhatsAppBillText(
   if (settings.panVatNumber) {
     lines.push(`PAN/VAT / पान: ${settings.panVatNumber} (${toNepaliDigits(settings.panVatNumber)})`);
   }
+  if (settings.proprietorName?.trim()) {
+    lines.push(`प्रोप्राइटर / Prop.: ${settings.proprietorName.trim()}`);
+  }
   if (!isA4 && bill.vatEnabled) {
     lines.push('*कर बीजक / TAX INVOICE*');
   }
@@ -877,7 +880,7 @@ function renderA4InvoiceCanvas(
   ctx.textBaseline = 'top';
   let y = pad;
 
-  // Top row: Phone & PAN/VAT
+  // Top row: Phone & Proprietor Name (seller PAN is shown once in the 9-box grid below)
   ctx.font = `600 15px ${fontSans}`;
   ctx.textAlign = 'left';
   ctx.fillText(
@@ -889,9 +892,7 @@ function renderA4InvoiceCanvas(
   );
   ctx.textAlign = 'right';
   ctx.fillText(
-    settings.panVatNumber
-      ? `PAN/VAT / पान: ${settings.panVatNumber} (${toNepaliDigits(settings.panVatNumber)})`
-      : 'मुद्रा / Currency: NPR (रु.)',
+    `प्रोप्राइटर / Prop.: ${settings.proprietorName?.trim() || '—'}`,
     W - pad,
     y,
   );
@@ -1010,7 +1011,7 @@ function renderA4InvoiceCanvas(
   const buyerExtra = [
     bill.customerPhone ? `${bill.customerPhone} (${toNepaliDigits(bill.customerPhone)})` : '',
     bill.customerPanVat
-      ? `PAN/VAT: ${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})`
+      ? `Buyer PAN/VAT: ${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})`
       : '',
   ]
     .filter(Boolean)

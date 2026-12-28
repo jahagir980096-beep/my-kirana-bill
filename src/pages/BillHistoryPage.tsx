@@ -234,9 +234,15 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
                       {bill.items.length > 4 ? ` +${bill.items.length - 4}` : ''}
                     </div>
                   )}
-                  {(bill.customerName || bill.customerPhone) && (
-                    <div className="text-xs text-slate-500">
-                      {[bill.customerName, bill.customerPhone].filter(Boolean).join(' • ')}
+                  {(bill.customerName || bill.customerPhone || bill.customerPanVat) && (
+                    <div className="text-xs text-slate-600 font-medium">
+                      {[
+                        bill.customerName,
+                        bill.customerPhone,
+                        bill.customerPanVat ? `PAN: ${bill.customerPanVat}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
                     </div>
                   )}
                   {bill.paymentMethod !== 'CREDIT' &&

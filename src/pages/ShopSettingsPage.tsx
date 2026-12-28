@@ -15,6 +15,7 @@ import {
   MessageCircle,
   PackageCheck,
   Phone,
+  PlayCircle,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -96,6 +97,7 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
   const [addressNeManual, setAddressNeManual] = useState(false);
   const [phone, setPhone] = useState(settings.phone);
   const [panVatNumber, setPanVatNumber] = useState(settings.panVatNumber);
+  const [proprietorName, setProprietorName] = useState(settings.proprietorName ?? '');
   const [paperSize, setPaperSize] = useState<PaperSize>(settings.printer.paperSize);
   const [defaultLanguage, setDefaultLanguage] = useState<Language>(
     settings.defaultLanguage,
@@ -136,6 +138,7 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
     message: string;
   } | null>(null);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [showPromoVideo, setShowPromoVideo] = useState(false);
   const desktopUpdater = getDesktopUpdateBridge();
   const isDesktopMode = Boolean(desktopUpdater?.isDesktop);
   const currentAppVersion = updateStatus?.appVersion || APP_VERSION;
@@ -183,6 +186,7 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
     setAddressNeManual(false);
     setPhone(settings.phone);
     setPanVatNumber(settings.panVatNumber);
+    setProprietorName(settings.proprietorName ?? '');
     setPaperSize(settings.printer.paperSize);
     setDefaultLanguage(settings.defaultLanguage);
     setDefaultVatEnabled(Boolean(settings.defaultVatEnabled));
@@ -252,6 +256,7 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
       addressNe: cleanedAddressNe || undefined,
       phone: phone.trim(),
       panVatNumber: panVatNumber.trim(),
+      proprietorName: proprietorName.trim() || undefined,
       currency: 'NPR',
       defaultLanguage: nextDefaultLanguage,
       defaultVatEnabled: nextDefaultVatEnabled,
@@ -1104,6 +1109,11 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
               {panVatNumber.trim() ? `PAN/VAT: ${panVatNumber.trim()}` : ''}
             </div>
           )}
+          {proprietorName.trim() && (
+            <div className="text-[11px] text-slate-700 font-semibold">
+              {tr(language, 'Prop.', 'प्रोप्राइटर')}: {proprietorName.trim()}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -1140,6 +1150,28 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
               className="w-full min-h-[46px] px-3.5 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none text-base font-mono"
             />
           </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="shop-proprietor"
+            className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+          >
+            {tr(
+              language,
+              'Shop Proprietor Name (Optional)',
+              'दुकानको प्रोप्राइटरको नाम (ऐच्छिक)',
+            )}
+          </label>
+          <input
+            id="shop-proprietor"
+            data-testid="shop-proprietor-input"
+            type="text"
+            value={proprietorName}
+            onChange={(e) => setProprietorName(e.target.value)}
+            placeholder={tr(language, 'e.g. Ram Bahadur Thapa', 'जस्तै: राम बहादुर थापा')}
+            className="w-full min-h-[46px] px-3.5 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none text-base"
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -1949,6 +1981,59 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
                 : tr(language, 'Copy Number', 'नम्बर कपी')}
             </button>
           </div>
+        </div>
+
+        {/* How to Use Tutorial Video (Real App Screens, 9:16 HD MP4) */}
+        <div
+          data-testid="promo-video-card"
+          className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-extrabold text-slate-900">
+                {tr(
+                  language,
+                  'How to Use Video Guide (9:16 HD MP4)',
+                  'एप कसरी चलाउने? भिडियो गाइड (9:16 HD MP4)',
+                )}
+              </div>
+              <div className="text-xs text-slate-500">
+                1080×1920 Full HD • 50s • 2.7 MB • Real App Screens
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPromoVideo((prev) => !prev)}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <PlayCircle className="w-4 h-4 text-green-700" />
+                {showPromoVideo
+                  ? tr(language, 'Hide Video', 'भिडियो लुकाउनुहोस्')
+                  : tr(language, 'Watch Guide', 'भिडियो हेर्नुहोस्')}
+              </button>
+              <a
+                href="/promo/MY-KIRANA-BILL-How-To-Use-HD.mp4"
+                download="MY-KIRANA-BILL-How-To-Use-HD.mp4"
+                className="min-h-[38px] px-3 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <Download className="w-4 h-4" />
+                {tr(language, 'Download MP4', 'MP4 डाउनलोड')}
+              </a>
+            </div>
+          </div>
+
+          {showPromoVideo && (
+            <div className="flex justify-center pt-1">
+              <video
+                src="/promo/MY-KIRANA-BILL-How-To-Use-HD.mp4"
+                controls
+                playsInline
+                preload="metadata"
+                className="w-full max-w-[260px] aspect-[9/16] rounded-xl border border-slate-300 bg-black shadow-sm"
+              />
+            </div>
+          )}
         </div>
       </section>
     </main>

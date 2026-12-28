@@ -383,13 +383,13 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
+      className="mobile-modal-backdrop bg-slate-900/60 flex items-center justify-center p-1.5 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={tr(language, 'Bill Receipt', 'बिल रसिद')}
     >
       <div
-        className={`bg-white w-full rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 h-[92vh] sm:h-auto max-h-[94vh] flex flex-col overflow-hidden ${
+        className={`mobile-modal-sheet bg-white w-full rounded-2xl shadow-xl border border-slate-200 h-full sm:h-auto flex flex-col overflow-hidden ${
           paperSize === 'A4' ? 'sm:max-w-3xl' : 'sm:max-w-lg'
         }`}
       >

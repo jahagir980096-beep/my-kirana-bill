@@ -38,11 +38,13 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
   const piecesPerBox = existingLine?.piecesPerBox ?? item?.piecesPerBox ?? 0;
   const isBoxItem = (item?.unit === 'Box' || existingLine?.rateUnit === 'Box' || Boolean(existingLine?.piecesPerBox)) && piecesPerBox > 0;
   const boxPrice = item?.unit === 'Box' ? item.price : (existingLine?.rateUnit === 'Box' ? existingLine.rate : 0);
+  const wholesalePerPc =
+    boxPrice > 0 && piecesPerBox > 0 ? calculateBoxPieceRate(boxPrice, piecesPerBox) : 0;
   const defaultPieceRate =
     item?.piecePrice && item.piecePrice > 0
       ? item.piecePrice
-      : boxPrice > 0 && piecesPerBox > 0
-        ? calculateBoxPieceRate(boxPrice, piecesPerBox)
+      : wholesalePerPc > 0
+        ? wholesalePerPc
         : existingLine?.rate ?? 0;
 
   const [activeRateUnit, setActiveRateUnit] = useState<UnitType>(
@@ -156,24 +158,24 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="mobile-modal-backdrop bg-slate-900/60 flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tr(language, 'Smart Weight Calculator', 'स्मार्ट तौल क्याल्कुलेटर')}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="mobile-modal-sheet bg-white w-full sm:max-w-md rounded-2xl shadow-xl border border-slate-200 flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 bg-green-50 border-b border-green-100">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-10 h-10 rounded-xl bg-green-700 text-white flex items-center justify-center shrink-0">
-              <Calculator className="w-5 h-5" />
+        <div className="shrink-0 flex items-center justify-between px-3 py-2 sm:px-4 sm:py-3.5 bg-green-50 border-b border-green-100">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <span className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-green-700 text-white flex items-center justify-center shrink-0">
+              <Calculator className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="font-bold text-slate-900 text-lg leading-tight truncate">
+              <h2 className="font-bold text-slate-900 text-base sm:text-lg leading-tight truncate">
                 {title.primary}
               </h2>
               {title.secondary && (
-                <p className="text-sm text-slate-600 truncate">{title.secondary}</p>
+                <p className="text-xs sm:text-sm text-slate-600 truncate">{title.secondary}</p>
               )}
             </div>
           </div>
@@ -181,47 +183,114 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={tr(language, 'Close', 'बन्द गर्नुहोस्')}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white"
+            className="min-h-[38px] min-w-[38px] sm:min-h-[44px] sm:min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-4 space-y-4 overflow-y-auto">
+        {/* Scrollable Form Body */}
+        <form
+          id="smart-weight-form"
+          onSubmit={handleSubmit}
+          className="mobile-modal-scroll flex-1 min-h-0 p-3 sm:p-4 space-y-2.5 sm:space-y-4"
+        >
           {/* Compatible Unit Toggle (Box / Piece or KG / Gram or Liter / ML) */}
           {compatibleUnits.length > 1 && (
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
                 {isBoxItem
-                  ? tr(language, 'Sell Mode (Box / Piece)', 'बिक्री एकाइ (बक्स / पिस)')
+                  ? tr(language, 'Sell Mode (Wholesale / Retail)', 'बिक्री प्रकार (होलसेल / खुदरा)')
                   : tr(language, 'Quantity Unit', 'परिमाण एकाइ')}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {compatibleUnits.map((unit) => {
                   const active = quantityUnit === unit;
+                  const unitPriceHint =
+                    isBoxItem && unit === 'Box' && boxPrice > 0
+                      ? `Rs.${boxPrice}/${tr(language, 'Box', 'बक्स')}`
+                      : isBoxItem && unit === 'Piece' && defaultPieceRate > 0
+                        ? `Rs.${defaultPieceRate}/${tr(language, 'pc', 'पिस')}`
+                        : '';
                   return (
                     <button
                       key={unit}
                       type="button"
                       data-testid={`unit-toggle-${unit}`}
                       onClick={() => handleUnitToggle(unit)}
-                      className={`min-h-[46px] rounded-xl font-bold text-sm border-2 ${
+                      className={`min-h-[48px] px-2 py-1.5 rounded-xl font-bold text-sm border-2 flex flex-col items-center justify-center leading-tight ${
                         active
                           ? 'bg-green-700 text-white border-green-700 shadow-xs'
                           : 'bg-white text-slate-700 border-slate-200 hover:border-green-400'
                       }`}
                     >
-                      {formatUnitLabel(unit, language)} ({unit})
+                      <span>
+                        {isBoxItem && unit === 'Box'
+                          ? tr(language, 'Wholesale (Box)', 'होलसेल (बक्स)')
+                          : isBoxItem && unit === 'Piece'
+                            ? tr(language, 'Retail (Piece)', 'खुदरा (पिस)')
+                            : `${formatUnitLabel(unit, language)} (${unit})`}
+                      </span>
+                      {unitPriceHint && (
+                        <span
+                          className={`text-[11px] font-semibold mt-0.5 ${
+                            active ? 'text-green-100' : 'text-slate-500'
+                          }`}
+                        >
+                          {unitPriceHint}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
               {isBoxItem && boxPrice > 0 && (
-                <div className="mt-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                  1 Box = {piecesPerBox} pcs • NPR {boxPrice} ÷ {piecesPerBox} ={' '}
-                  <strong>{formatNPR(calculateBoxPieceRate(boxPrice, piecesPerBox))}/pc</strong>{' '}
-                  {tr(language, '(You can edit sell rate below!)', '(तल बिक्री दर बदल्न सक्नुहुन्छ!)')}
+                <div
+                  data-testid="smart-wholesale-retail-info"
+                  className="mt-1.5 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 space-y-1"
+                >
+                  <div>
+                    {tr(language, 'Wholesale', 'होलसेल')}: 1 {tr(language, 'Box', 'बक्स')} ({piecesPerBox}{' '}
+                    {tr(language, 'pcs', 'पिस')}) = <strong>{formatNPR(boxPrice)}</strong> (
+                    {formatNPR(wholesalePerPc)}/{tr(language, 'pc', 'पिस')})
+                  </div>
+                  {defaultPieceRate > 0 && Math.abs(defaultPieceRate - wholesalePerPc) > 0.009 && (
+                    <div>
+                      {tr(language, 'Retail', 'खुदरा')}: <strong>{formatNPR(defaultPieceRate)}/{tr(language, 'pc', 'पिस')}</strong>{' '}
+                      (= {formatNPR(Math.round(defaultPieceRate * piecesPerBox * 100) / 100)}/{tr(language, 'Box', 'बक्स')})
+                    </div>
+                  )}
+                  {quantityUnit === 'Piece' &&
+                    wholesalePerPc > 0 &&
+                    defaultPieceRate > 0 &&
+                    Math.abs(defaultPieceRate - wholesalePerPc) > 0.009 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          data-testid="rate-preset-retail"
+                          onClick={() => setRateInput(String(defaultPieceRate))}
+                          className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
+                            Math.abs(validRate - defaultPieceRate) < 0.01
+                              ? 'bg-green-700 text-white border-green-700'
+                              : 'bg-white text-green-800 border-green-300'
+                          }`}
+                        >
+                          {tr(language, 'Retail', 'खुदरा')}: Rs.{defaultPieceRate}/{tr(language, 'pc', 'पिस')}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="rate-preset-wholesale"
+                          onClick={() => setRateInput(String(wholesalePerPc))}
+                          className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
+                            Math.abs(validRate - wholesalePerPc) < 0.01
+                              ? 'bg-amber-700 text-white border-amber-700'
+                              : 'bg-white text-amber-900 border-amber-300'
+                          }`}
+                        >
+                          {tr(language, 'Wholesale', 'होलसेल')}: Rs.{wholesalePerPc}/{tr(language, 'pc', 'पिस')}
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
             </div>
@@ -306,41 +375,44 @@ export const SmartWeightModal: React.FC<SmartWeightModalProps> = ({
           </div>
 
           {/* Live Calculation Preview */}
-          <div className="rounded-2xl bg-green-50 border-2 border-green-200 p-4 space-y-1">
-            <div className="text-xs font-semibold text-green-800">
+          <div className="rounded-xl sm:rounded-2xl bg-green-50 border-2 border-green-200 p-2.5 sm:p-4 space-y-0.5 sm:space-y-1">
+            <div className="text-[11px] sm:text-xs font-semibold text-green-800">
               {tr(language, 'Calculated Amount', 'गणना गरिएको रकम')}
             </div>
-            <div className="text-sm text-slate-700 font-medium">
+            <div className="text-xs sm:text-sm text-slate-700 font-medium">
               {validQty > 0
                 ? `${formatQuantity(validQty, quantityUnit, 'en')} × Rs.${validRate}/${activeRateUnit} = ${formatRs(calculatedAmount)}`
                 : tr(language, 'Enter a valid quantity and rate', 'मान्य परिमाण र दर प्रविष्ट गर्नुहोस्')}
             </div>
             {isBoxItem && quantityUnit === 'Box' && validQty > 0 && (
-              <div className="text-xs font-semibold text-green-900">
+              <div className="text-[11px] sm:text-xs font-semibold text-green-900">
                 = {Math.round(validQty * piecesPerBox)} {tr(language, 'pieces total', 'पिस जम्मा')}
               </div>
             )}
             <div
               data-testid="smart-calculated-amount"
-              className="text-3xl font-extrabold text-green-800 tracking-tight pt-0.5"
+              className="text-2xl sm:text-3xl font-extrabold text-green-800 tracking-tight pt-0.5"
             >
               {formatNPR(calculatedAmount)}
             </div>
           </div>
+        </form>
 
-          {/* Submit */}
+        {/* Pinned Submit Footer (always reachable above mobile keyboard) */}
+        <div className="shrink-0 p-2.5 sm:p-3.5 border-t border-slate-200 bg-white">
           <button
             type="submit"
+            form="smart-weight-form"
             disabled={validQty <= 0 || validRate <= 0}
             data-testid="confirm-smart-item-btn"
-            className="w-full min-h-[52px] rounded-xl bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold text-lg inline-flex items-center justify-center gap-2"
+            className="w-full min-h-[46px] sm:min-h-[52px] rounded-xl bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold text-base sm:text-lg inline-flex items-center justify-center gap-2"
           >
             <Check className="w-5 h-5" />
             {existingLine
               ? tr(language, 'Update Line Item', 'वस्तु अद्यावधिक गर्नुहोस्')
               : tr(language, 'Add to Bill', 'बिलमा थप्नुहोस्')}
           </button>
-        </form>
+        </div>
       </div>
     </div>
   );

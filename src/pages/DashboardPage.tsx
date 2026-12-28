@@ -52,14 +52,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       >
         <span className="inline-flex items-center gap-1.5 text-green-900 font-bold">
           <Calendar className="w-4 h-4 text-green-700 shrink-0" />
-          {language === 'ne'
-            ? `${todayDual.bsPrettyNe} (${todayDual.bsNe})`
-            : `${todayDual.bsPrettyEn} (${todayDual.bsEn})`}
+          {language === 'ne' ? todayDual.bsPrettyNe : todayDual.bsPrettyEn}
         </span>
         <span className="text-slate-600">
-          {language === 'ne'
-            ? `${todayDual.adNe} / ${todayDual.adEn}`
-            : `${todayDual.adEn} / ${todayDual.bsNe}`}
+          {language === 'ne' ? todayDual.adNe : todayDual.adEn}
         </span>
       </div>
 

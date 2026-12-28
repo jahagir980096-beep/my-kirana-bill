@@ -68,6 +68,9 @@ function validateItem(raw: unknown, index: number): GroceryItem {
     ...(typeof raw.piecePrice === 'number' && Number.isFinite(raw.piecePrice) && raw.piecePrice > 0
       ? { piecePrice: roundCurrency(raw.piecePrice) }
       : {}),
+    ...(typeof raw.costPrice === 'number' && Number.isFinite(raw.costPrice) && raw.costPrice > 0
+      ? { costPrice: roundCurrency(raw.costPrice) }
+      : {}),
     ...(typeof raw.barcode === 'string' && raw.barcode.trim()
       ? { barcode: raw.barcode.trim() }
       : {}),
@@ -311,6 +314,8 @@ function validateSettings(raw: unknown): ShopSettings {
   const rawPrinter = isRecord(raw.printer) ? raw.printer : {};
   const rawAddressNe =
     typeof raw.addressNe === 'string' ? raw.addressNe.trim() : '';
+  const rawProprietorName =
+    typeof raw.proprietorName === 'string' ? raw.proprietorName.trim() : '';
   return {
     id: 'shop_settings',
     shopNameEn:
@@ -322,6 +327,7 @@ function validateSettings(raw: unknown): ShopSettings {
     ...(rawAddressNe ? { addressNe: rawAddressNe } : {}),
     phone: typeof raw.phone === 'string' ? raw.phone.trim() : '',
     panVatNumber: typeof raw.panVatNumber === 'string' ? raw.panVatNumber.trim() : '',
+    ...(rawProprietorName ? { proprietorName: rawProprietorName } : {}),
     currency: 'NPR',
     defaultLanguage: raw.defaultLanguage === 'ne' ? 'ne' : 'en',
     ...(raw.defaultVatEnabled === true ? { defaultVatEnabled: true } : {}),

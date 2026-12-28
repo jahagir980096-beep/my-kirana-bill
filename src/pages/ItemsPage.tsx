@@ -3,7 +3,7 @@ import { Edit3, Package, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
 import type { GroceryItem, UnitType } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import { deleteItem, saveItem } from '../db/database';
-import { formatNPR, formatRsNe, formatUnitLabel, toNepaliDigits } from '../utils/formatters';
+import { formatNPR, formatRsNe, formatUnitLabel } from '../utils/formatters';
 import { calculateBoxPieceRate } from '../utils/calculator';
 import { transliterateToNepali } from '../utils/transliterate';
 import { ALL_UNITS, formatItemTitle, tr } from '../components/uiHelpers';
@@ -21,6 +21,7 @@ interface ItemFormState {
   unit: UnitType;
   piecesPerBox: string;
   piecePrice: string;
+  costPrice: string;
   barcode: string;
 }
 
@@ -31,6 +32,7 @@ const EMPTY_FORM: ItemFormState = {
   unit: 'KG',
   piecesPerBox: '',
   piecePrice: '',
+  costPrice: '',
   barcode: '',
 };
 
@@ -90,6 +92,7 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
       unit: item.unit,
       piecesPerBox: ppbStr,
       piecePrice: item.piecePrice ? String(item.piecePrice) : autoPiece,
+      costPrice: item.costPrice ? String(item.costPrice) : '',
       barcode: item.barcode ?? '',
     });
     setNameNeManual(Boolean(item.nameNe));
@@ -127,6 +130,7 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
 
     const parsedPpb = Number.parseFloat(form.piecesPerBox);
     const parsedPp = Number.parseFloat(form.piecePrice);
+    const parsedCp = Number.parseFloat(form.costPrice);
     if (form.unit === 'Box' && (!Number.isFinite(parsedPpb) || parsedPpb <= 0)) {
       setError(
         tr(
@@ -152,6 +156,9 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
           : {}),
         ...(form.unit === 'Box' && Number.isFinite(parsedPp) && parsedPp > 0
           ? { piecePrice: parsedPp }
+          : {}),
+        ...(Number.isFinite(parsedCp) && parsedCp > 0
+          ? { costPrice: parsedCp }
           : {}),
         barcode: form.barcode.trim() || undefined,
       });
@@ -283,17 +290,25 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-sm">
                     <span className="font-extrabold text-green-700">
-                      {formatNPR(item.price)} / {formatUnitLabel(item.unit, language)}
+                      {item.unit === 'Box'
+                        ? `${tr(language, 'Wholesale', 'होलसेल')}: ${formatNPR(item.price)} / ${formatUnitLabel(item.unit, language)}`
+                        : `${formatNPR(item.price)} / ${formatUnitLabel(item.unit, language)}`}
                     </span>
                     {item.unit === 'Box' && item.piecesPerBox && item.piecesPerBox > 0 && (
                       <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
                         {item.piecesPerBox} {tr(language, 'pcs/box', 'पिस/बक्स')} •{' '}
+                        {tr(language, 'Retail', 'खुदरा')}:{' '}
                         {formatNPR(
                           item.piecePrice && item.piecePrice > 0
                             ? item.piecePrice
                             : calculateBoxPieceRate(item.price, item.piecesPerBox),
                         )}
                         /{tr(language, 'pc', 'पिस')}
+                      </span>
+                    )}
+                    {item.costPrice && item.costPrice > 0 && (
+                      <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                        {tr(language, 'Cost', 'खरीद')}: {formatNPR(item.costPrice)}
                       </span>
                     )}
                     {item.barcode && (
@@ -334,7 +349,7 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
       {/* Add / Edit Item Modal (STRICTLY NO STOCK/INVENTORY FIELDS) */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="mobile-modal-backdrop bg-slate-900/60 flex items-center justify-center p-2 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={
@@ -343,9 +358,9 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
               : tr(language, 'Add New Item', 'नयाँ सामान थप्नुहोस्')
           }
         >
-          <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3.5 bg-green-50 border-b border-green-100">
-              <h2 className="font-bold text-slate-900 text-lg">
+          <div className="mobile-modal-sheet bg-white w-full sm:max-w-md rounded-2xl shadow-xl border border-slate-200 flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-3.5 py-2.5 sm:px-4 sm:py-3.5 bg-green-50 border-b border-green-100">
+              <h2 className="font-bold text-slate-900 text-base sm:text-lg">
                 {form.id
                   ? tr(language, 'Edit Item', 'सामान सम्पादन गर्नुहोस्')
                   : tr(language, 'Add New Item', 'नयाँ सामान थप्नुहोस्')}
@@ -354,13 +369,13 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                 type="button"
                 onClick={() => setModalOpen(false)}
                 aria-label={tr(language, 'Close', 'बन्द गर्नुहोस्')}
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="p-4 space-y-3.5 overflow-y-auto">
+            <form onSubmit={handleSave} className="mobile-modal-scroll flex-1 min-h-0 p-3 sm:p-4 space-y-3 sm:space-y-3.5">
               {error && (
                 <div
                   role="alert"
@@ -440,7 +455,7 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                     className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
                   >
                     {form.unit === 'Box'
-                      ? tr(language, 'Box Price (NPR) *', 'बक्स मूल्य (रु) *')
+                      ? tr(language, 'Wholesale / Box Price (NPR) *', 'होलसेल / बक्स मूल्य (रु) *')
                       : `${tr(language, 'Price (NPR)', 'मूल्य (रु)')} *`}
                   </label>
                   <input
@@ -544,7 +559,7 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                           htmlFor="item-piece-price"
                           className="block text-[11px] font-bold uppercase tracking-wider text-amber-900"
                         >
-                          {tr(language, 'Per Piece Rate (Auto)', 'प्रति पिस दर (अटो)')}
+                          {tr(language, 'Retail / Piece Rate', 'खुदरा / प्रति पिस दर')}
                         </label>
                         {piecePriceManual && (
                           <button
@@ -575,37 +590,115 @@ export const ItemsPage: React.FC<ItemsPageProps> = ({
                           setForm((prev) => ({ ...prev, piecePrice: nextVal }));
                           setPiecePriceManual(nextVal.trim().length > 0);
                         }}
-                        placeholder="19.33"
+                        placeholder="20"
                         className="w-full min-h-[44px] px-3 rounded-xl border-2 border-green-300 bg-green-50/40 focus:bg-white focus:border-green-700 focus:outline-none text-base font-bold text-green-900"
                       />
                     </div>
                   </div>
+
+                  <div>
+                    <label
+                      htmlFor="item-cost-price"
+                      className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1"
+                    >
+                      {tr(
+                        language,
+                        'Buy / Cost Price per Box (Optional — Internal Only)',
+                        'खरीद मूल्य / बक्स (ऐच्छिक — बिलमा छापिँदैन)',
+                      )}
+                    </label>
+                    <input
+                      id="item-cost-price"
+                      data-testid="item-cost-price"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={form.costPrice}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, costPrice: e.target.value }))
+                      }
+                      placeholder="e.g. 490"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white focus:border-green-700 focus:outline-none text-sm font-bold"
+                    />
+                  </div>
+
                   {Number.parseFloat(form.price) > 0 &&
                     Number.parseFloat(form.piecesPerBox) > 0 && (() => {
-                      const autoPerPc = calculateBoxPieceRate(
-                        Number.parseFloat(form.price),
-                        Number.parseFloat(form.piecesPerBox),
-                      );
+                      const boxPriceNum = Number.parseFloat(form.price);
+                      const ppbNum = Number.parseFloat(form.piecesPerBox);
+                      const autoPerPc = calculateBoxPieceRate(boxPriceNum, ppbNum);
+                      const retailPcNum =
+                        Number.parseFloat(form.piecePrice) > 0
+                          ? Number.parseFloat(form.piecePrice)
+                          : autoPerPc;
+                      const retailBoxTotal = Math.round(retailPcNum * ppbNum * 100) / 100;
+                      const costNum = Number.parseFloat(form.costPrice);
+                      const hasCost = Number.isFinite(costNum) && costNum > 0;
+                      const wholesaleProfit = hasCost
+                        ? Math.round((boxPriceNum - costNum) * 100) / 100
+                        : 0;
+                      const retailProfit = hasCost
+                        ? Math.round((retailBoxTotal - costNum) * 100) / 100
+                        : Math.round((retailBoxTotal - boxPriceNum) * 100) / 100;
+
                       return (
                         <div
                           data-testid="item-auto-piece-summary"
-                          className="rounded-lg bg-white border border-amber-200 px-3 py-2 text-xs font-bold text-amber-950 flex flex-wrap items-center justify-between gap-1"
+                          className="rounded-lg bg-white border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-950 space-y-1.5"
                         >
-                          <span>
-                            NPR {Number.parseFloat(form.price)} ÷ {Number.parseFloat(form.piecesPerBox)}{' '}
-                            {tr(language, 'pcs', 'पिस')} =
-                          </span>
-                          <span className="text-green-800 text-sm">
-                            {formatNPR(autoPerPc)} / {tr(language, 'pc', 'पिस')} ({formatRsNe(autoPerPc)}/पिस)
-                          </span>
+                          <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                            <span>
+                              {tr(language, 'Wholesale', 'होलसेल')}: NPR {boxPriceNum} ÷ {ppbNum}{' '}
+                              {tr(language, 'pcs', 'पिस')} =
+                            </span>
+                            <span className="text-green-800 text-sm">
+                              {formatNPR(autoPerPc)} / {tr(language, 'pc', 'पिस')} ({formatRsNe(autoPerPc)}/पिस)
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-amber-100 pt-1">
+                            <span>
+                              {tr(language, 'Retail', 'खुदरा')}: {formatNPR(retailPcNum)} × {ppbNum}{' '}
+                              {tr(language, 'pcs', 'पिस')} ={' '}
+                              <strong className="text-slate-900">{formatNPR(retailBoxTotal)}</strong>
+                            </span>
+                            <span
+                              className={
+                                retailProfit >= 0 ? 'text-green-700 font-bold' : 'text-red-700 font-bold'
+                              }
+                            >
+                              {hasCost
+                                ? `${tr(language, 'Retail Profit', 'खुदरा मुनाफा')}: ${retailProfit >= 0 ? '+' : ''}${formatNPR(retailProfit)}`
+                                : `${tr(language, 'vs Wholesale', 'होलसेल भन्दा')}: ${retailProfit >= 0 ? '+' : ''}${formatNPR(retailProfit)}`}
+                            </span>
+                          </div>
+                          {hasCost && (
+                            <div className="text-[11px] text-slate-600 flex flex-wrap justify-between gap-1">
+                              <span>
+                                {tr(language, 'Cost/pc', 'खरीद/पिस')}:{' '}
+                                {formatNPR(calculateBoxPieceRate(costNum, ppbNum))}
+                              </span>
+                              <span
+                                className={
+                                  wholesaleProfit >= 0
+                                    ? 'text-green-700 font-bold'
+                                    : 'text-red-700 font-bold'
+                                }
+                              >
+                                {tr(language, 'Wholesale Profit', 'होलसेल मुनाफा')}:{' '}
+                                {wholesaleProfit >= 0 ? '+' : ''}
+                                {formatNPR(wholesaleProfit)}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
                   <div className="text-[11px] text-amber-900">
                     {tr(
                       language,
-                      `Auto calculated per piece (${toNepaliDigits(form.piecesPerBox || '30')} pcs/box). You can edit Per Piece Rate anytime (e.g. sell at 20 or 25).`,
-                      `प्रति पिस दर आफैं हिसाब हुन्छ (${toNepaliDigits(form.piecesPerBox || '30')} पिस/बक्स)। चाहेको बेला पिस बिक्री दर बदल्न सक्नुहुन्छ (जस्तै २० वा २५)।`,
+                      `Enter Wholesale Box price (e.g. 500 or 480) and set Retail per piece (e.g. 20) to sell the same item loose or by full carton.`,
+                      `होलसेल बक्स मूल्य (जस्तै ५०० वा ४८०) र खुदरा प्रति पिस दर (जस्तै २०) राख्नुहोस् — एउटै सामान बक्स वा खुल्ला पिस दुवैमा बेच्न सकिन्छ।`,
                     )}
                   </div>
                 </div>

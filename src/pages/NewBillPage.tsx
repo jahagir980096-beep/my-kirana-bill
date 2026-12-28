@@ -124,7 +124,6 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
   const [quickCustPhone, setQuickCustPhone] = useState('');
   const [quickCustAddress, setQuickCustAddress] = useState('');
   const [addingCustomer, setAddingCustomer] = useState(false);
-  const [showCustomerFields, setShowCustomerFields] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerCountryCode, setCustomerCountryCode] = useState<'+977' | '+91'>('+977');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -184,13 +183,6 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
       setCustomerPhone(rawPhone);
     }
     setCustomerPanVat(editingBill.customerPanVat ?? '');
-    setShowCustomerFields(
-      Boolean(
-        editingBill.customerName ||
-          editingBill.customerPhone ||
-          editingBill.customerPanVat,
-      ),
-    );
     setCompletedBill(null);
     setAutoPrintFeedback(null);
     setSaveError(null);
@@ -415,7 +407,6 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
     setCustomerCountryCode('+977');
     setCustomerPhone('');
     setCustomerPanVat('');
-    setShowCustomerFields(false);
     setCompletedBill(null);
     setAutoPrintFeedback(null);
     setSaveError(null);
@@ -705,7 +696,8 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
                           item.piecesPerBox &&
                           item.piecesPerBox > 0 && (
                             <div className="text-[10px] font-semibold text-amber-800 leading-tight">
-                              {item.piecesPerBox} {tr(language, 'pcs', 'पिस')} • Rs.
+                              {item.piecesPerBox} {tr(language, 'pcs', 'पिस')} •{' '}
+                              {tr(language, 'Retail', 'खुदरा')} Rs.
                               {item.piecePrice && item.piecePrice > 0
                                 ? item.piecePrice
                                 : calculateBoxPieceRate(item.price, item.piecesPerBox)}
@@ -733,18 +725,6 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCustomerFields((prev) => !prev)}
-                className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
-                  showCustomerFields || customerPanVat
-                    ? 'bg-green-700 text-white border-green-700'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-green-600'
-                }`}
-                title={tr(language, 'Optional Buyer PAN / VAT', 'ऐच्छिक ग्राहक PAN / VAT')}
-              >
-                {tr(language, '+ PAN/VAT', '+ पान/भ्याट')}
-              </button>
               {cart.length > 0 && (
                 <button
                   type="button"
@@ -804,20 +784,19 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
                 <span className="hidden sm:inline">WA</span>
               </button>
             </div>
-            {showCustomerFields && (
-              <input
-                type="text"
-                value={customerPanVat}
-                onChange={(e) => setCustomerPanVat(e.target.value)}
-                data-testid="customer-pan-vat-input"
-                placeholder={tr(
-                  language,
-                  'Buyer PAN / VAT No. (Optional)',
-                  'ग्राहकको PAN / VAT नं. (ऐच्छिक)',
-                )}
-                className="w-full min-h-[34px] lg:min-h-[30px] px-2.5 rounded-lg border border-slate-300 focus:border-green-700 focus:outline-none text-xs font-mono"
-              />
-            )}
+            <input
+              type="text"
+              inputMode="numeric"
+              value={customerPanVat}
+              onChange={(e) => setCustomerPanVat(e.target.value)}
+              data-testid="customer-pan-vat-input"
+              placeholder={tr(
+                language,
+                'Buyer Shop / Customer PAN No. (Opt.)',
+                'खरीददार पसल / ग्राहकको PAN नं. (ऐच्छिक)',
+              )}
+              className="w-full min-h-[36px] lg:min-h-[30px] px-2.5 rounded-lg border border-slate-300 focus:border-green-700 focus:outline-none text-xs font-mono text-slate-900"
+            />
           </div>
 
           {/* 2. Scrollable Added Items List (Grows to fill middle; ONLY this scrolls when adding many items) */}
@@ -1526,7 +1505,12 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
       {/* Smart Weight Calculator Modal (for adding or editing) */}
       {(selectedCatalogItem || editingLine) && (
         <SmartWeightModal
-          item={selectedCatalogItem ?? undefined}
+          item={
+            selectedCatalogItem ??
+            (editingLine?.itemId
+              ? items.find((catalogIt) => catalogIt.id === editingLine.itemId)
+              : undefined)
+          }
           existingLine={editingLine ?? undefined}
           onConfirm={handleAddOrUpdateLine}
           onClose={() => {

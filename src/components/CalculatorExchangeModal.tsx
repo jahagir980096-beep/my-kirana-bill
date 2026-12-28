@@ -349,12 +349,12 @@ export const CalculatorExchangeModal: React.FC<CalculatorExchangeModalProps> = (
         'क्याल्कुलेटर र भारु-नेरु बट्टा (F9)',
       )}
       data-testid="calculator-exchange-modal"
-      className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
+      className="no-print mobile-modal-backdrop bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh]">
+      <div className="mobile-modal-sheet bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
         {/* Compact Header */}
         <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">

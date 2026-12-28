@@ -6,6 +6,7 @@ import {
   Info,
   Printer,
   RefreshCw,
+  RotateCcw,
   Save,
   Settings,
   Unplug,
@@ -27,6 +28,27 @@ import {
 import { ReceiptView } from '../components/ReceiptView';
 import type { AppPage } from '../components/uiHelpers';
 import { tr } from '../components/uiHelpers';
+import {
+  DEFAULT_THERMAL_FONT_SIZE,
+  MAX_THERMAL_FONT_SIZE,
+  MIN_THERMAL_FONT_SIZE,
+  THERMAL_FONT_OPTIONS,
+  type ThermalFontOption,
+} from '../services/thermalFontService';
+import {
+  calculateThermalContentWidth,
+  calculateThermalFontSize,
+  getThermalPrintConfig,
+  loadThermalPrinterSettings,
+  paperSizeToThermalWidth,
+  restoreThermalPrinterDefaults,
+  saveThermalPrinterSettings,
+  validateThermalPrintSettings,
+  type ThermalPaperWidth,
+  type ThermalPrinterSettings,
+  type ThermalTextAlignment,
+  type ThermalWidthFitMode,
+} from '../services/thermalPrinterConfigService';
 
 interface PrinterSettingsPageProps {
   settings: ShopSettings;
@@ -72,6 +94,45 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const [thermalConfig, setThermalConfig] = useState<ThermalPrinterSettings>(() =>
+    loadThermalPrinterSettings(),
+  );
+  const [compareLayouts, setCompareLayouts] = useState(false);
+
+  const activeThermalWidth: ThermalPaperWidth = paperSizeToThermalWidth(paperSize);
+  const activeThermalDraft: ThermalPrinterSettings = useMemo(
+    () =>
+      validateThermalPrintSettings({
+        ...thermalConfig,
+        paperWidthMm: activeThermalWidth,
+      }),
+    [thermalConfig, activeThermalWidth],
+  );
+  const activeProfile = useMemo(
+    () => getThermalPrintConfig(activeThermalWidth),
+    [activeThermalWidth],
+  );
+  const activeContentWidthMm = useMemo(
+    () => calculateThermalContentWidth(activeThermalDraft),
+    [activeThermalDraft],
+  );
+  const activeEffectiveFontPx = useMemo(
+    () => calculateThermalFontSize(activeThermalDraft.fontSizePx, activeThermalWidth),
+    [activeThermalDraft.fontSizePx, activeThermalWidth],
+  );
+
+  const updateThermalField = <K extends keyof ThermalPrinterSettings>(
+    key: K,
+    value: ThermalPrinterSettings[K],
+  ) => {
+    setThermalConfig((prev) =>
+      validateThermalPrintSettings({
+        ...prev,
+        [key]: value,
+      }),
+    );
+  };
 
   useEffect(() => {
     setPaperSize(settings.printer.paperSize);
@@ -125,6 +186,8 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
     setSaving(true);
     setFeedback(null);
     try {
+      const savedThermal = saveThermalPrinterSettings(activeThermalDraft);
+      setThermalConfig(savedThermal);
       const saved = await saveShopSettings(draftSettings);
       onSettingsSaved(saved);
       setFeedback({
@@ -142,6 +205,20 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleRestoreThermalDefaults = () => {
+    const defaults = restoreThermalPrinterDefaults();
+    setThermalConfig(defaults);
+    setPaperSize(defaults.paperWidthMm === 80 ? '80mm' : '58mm');
+    setFeedback({
+      type: 'success',
+      message: tr(
+        language,
+        'Thermal printer settings restored to defaults (58mm, Verdana, 14px).',
+        'थर्मल प्रिन्टर सेटिङ पूर्वनिर्धारित (58mm, Verdana, 14px) मा रिसेट भयो।',
+      ),
+    });
   };
 
   const handleScanBluetooth = async () => {
@@ -231,6 +308,8 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
     setTesting(true);
     setFeedback(null);
     try {
+      const savedThermal = saveThermalPrinterSettings(activeThermalDraft);
+      setThermalConfig(savedThermal);
       const saved = await saveShopSettings(draftSettings);
       onSettingsSaved(saved);
       const res = await testPrint(saved);
@@ -310,7 +389,12 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
                   <button
                     key={size}
                     type="button"
-                    onClick={() => setPaperSize(size)}
+                    onClick={() => {
+                      setPaperSize(size);
+                      if (size === '58mm' || size === '80mm') {
+                        updateThermalField('paperWidthMm', size === '80mm' ? 80 : 58);
+                      }
+                    }}
                     data-testid={`paper-size-${size}`}
                     className={`min-h-[64px] p-3 rounded-xl border-2 text-left ${
                       active
@@ -329,6 +413,316 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </section>
+
+          {/* Dedicated Thermal Printer Calibration & Font Settings (58mm / 80mm Only) */}
+          <section
+            data-testid="thermal-printer-settings-section"
+            className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-slate-900 text-base">
+                  {tr(
+                    language,
+                    'Thermal Printer Settings (58mm / 80mm)',
+                    'थर्मल प्रिन्टर सेटिङ (५८mm / ८०mm)',
+                  )}
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {tr(
+                    language,
+                    `Safe Width: ${activeContentWidthMm}mm • Effective Font: ${activeEffectiveFontPx}px (scale ${activeProfile.autoFontScale}×) • English + Nepali Unicode`,
+                    `सुरक्षित चौडाइ: ${activeContentWidthMm}mm • प्रभावकारी फन्ट: ${activeEffectiveFontPx}px (${activeProfile.autoFontScale}×) • अंग्रेजी + नेपाली युनिकोड`,
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRestoreThermalDefaults}
+                data-testid="restore-thermal-defaults-btn"
+                className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {tr(language, 'Restore Defaults', 'पूर्वनिर्धारित रिसेट')}
+              </button>
+            </div>
+
+            {/* Thermal Paper Width Switch (58mm / 80mm Only) */}
+            <div className="grid grid-cols-2 gap-2">
+              {([58, 80] as ThermalPaperWidth[]).map((w) => {
+                const active = activeThermalWidth === w;
+                return (
+                  <button
+                    key={w}
+                    type="button"
+                    data-testid={`thermal-width-${w}`}
+                    onClick={() => {
+                      updateThermalField('paperWidthMm', w);
+                      setPaperSize(w === 80 ? '80mm' : '58mm');
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl border font-bold text-xs text-left ${
+                      active
+                        ? 'bg-green-50 border-green-700 text-green-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <div>{w}mm Thermal POS</div>
+                    <div className="text-[11px] font-medium text-slate-500">
+                      Safe {w === 80 ? '68mm' : '45mm'} • Scale {w === 80 ? '0.96' : '0.74'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Font Family, Size, Weight */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="thermal-font-family"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                >
+                  {tr(language, 'Font Family', 'फन्ट परिवार')}
+                </label>
+                <select
+                  id="thermal-font-family"
+                  data-testid="thermal-font-family"
+                  value={activeThermalDraft.fontFamily}
+                  onChange={(e) =>
+                    updateThermalField('fontFamily', e.target.value as ThermalFontOption)
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold"
+                >
+                  {THERMAL_FONT_OPTIONS.map((font) => (
+                    <option key={font} value={font}>
+                      {font}
+                      {font === 'Verdana' ? ' (Default)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="thermal-font-size"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                >
+                  {tr(
+                    language,
+                    `Font Size (${MIN_THERMAL_FONT_SIZE}-${MAX_THERMAL_FONT_SIZE}px)`,
+                    `फन्ट साइज (${MIN_THERMAL_FONT_SIZE}-${MAX_THERMAL_FONT_SIZE}px)`,
+                  )}
+                </label>
+                <select
+                  id="thermal-font-size"
+                  data-testid="thermal-font-size"
+                  value={activeThermalDraft.fontSizePx}
+                  onChange={(e) =>
+                    updateThermalField(
+                      'fontSizePx',
+                      Number(e.target.value) || DEFAULT_THERMAL_FONT_SIZE,
+                    )
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold"
+                >
+                  {Array.from(
+                    { length: MAX_THERMAL_FONT_SIZE - MIN_THERMAL_FONT_SIZE + 1 },
+                    (_, i) => MIN_THERMAL_FONT_SIZE + i,
+                  ).map((sz) => (
+                    <option key={sz} value={sz}>
+                      {sz}px{sz === DEFAULT_THERMAL_FONT_SIZE ? ' (Default)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Weight, Alignment, Print Scale */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <div className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  {tr(language, 'Font Weight', 'फन्ट मोटाइ')}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="thermal-weight-normal"
+                    onClick={() => updateThermalField('fontWeight', 400)}
+                    className={`min-h-[40px] rounded-xl border text-xs font-bold ${
+                      activeThermalDraft.fontWeight === 400
+                        ? 'bg-green-700 text-white border-green-700'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Normal
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="thermal-weight-bold"
+                    onClick={() => updateThermalField('fontWeight', 700)}
+                    className={`min-h-[40px] rounded-xl border text-xs font-extrabold ${
+                      activeThermalDraft.fontWeight === 700
+                        ? 'bg-green-700 text-white border-green-700'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Bold
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  {tr(language, 'Text Alignment', 'एलाइनमेन्ट')}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['left', 'center', 'right'] as ThermalTextAlignment[]).map((al) => (
+                    <button
+                      key={al}
+                      type="button"
+                      data-testid={`thermal-align-${al}`}
+                      onClick={() => updateThermalField('alignment', al)}
+                      className={`min-h-[40px] rounded-xl border text-[11px] font-bold capitalize ${
+                        activeThermalDraft.alignment === al
+                          ? 'bg-green-700 text-white border-green-700'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      {al}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="thermal-print-scale"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1"
+                >
+                  {tr(language, 'Print Scale (%)', 'प्रिन्ट स्केल (%)')}
+                </label>
+                <input
+                  id="thermal-print-scale"
+                  data-testid="thermal-print-scale"
+                  type="number"
+                  min={50}
+                  max={150}
+                  step={1}
+                  value={Math.round(activeThermalDraft.printScale * 100)}
+                  onChange={(e) => {
+                    const pct = Number(e.target.value);
+                    if (Number.isFinite(pct)) {
+                      updateThermalField('printScale', pct / 100);
+                    }
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            {/* Margins (Top, Bottom, Left, Right) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {(
+                [
+                  { key: 'marginTopMm', label: 'Top Margin (mm)', id: 'thermal-margin-top' },
+                  { key: 'marginBottomMm', label: 'Bottom Margin (mm)', id: 'thermal-margin-bottom' },
+                  { key: 'marginLeftMm', label: 'Left Margin (mm)', id: 'thermal-margin-left' },
+                  { key: 'marginRightMm', label: 'Right Margin (mm)', id: 'thermal-margin-right' },
+                ] as const
+              ).map(({ key, label, id }) => (
+                <div key={key}>
+                  <label
+                    htmlFor={id}
+                    className="block text-[11px] font-bold text-slate-600 mb-1"
+                  >
+                    {label}
+                  </label>
+                  <input
+                    id={id}
+                    data-testid={id}
+                    type="number"
+                    min={0}
+                    max={15}
+                    step={0.1}
+                    value={activeThermalDraft[key]}
+                    onChange={(e) => updateThermalField(key, Number(e.target.value))}
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white font-mono text-sm"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Fit Mode & Offsets */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label
+                  htmlFor="thermal-fit-mode"
+                  className="block text-[11px] font-bold text-slate-600 mb-1"
+                >
+                  {tr(language, 'Width Fit Mode', 'चौडाइ फिट मोड')}
+                </label>
+                <select
+                  id="thermal-fit-mode"
+                  data-testid="thermal-fit-mode"
+                  value={activeThermalDraft.widthFitMode}
+                  onChange={(e) =>
+                    updateThermalField('widthFitMode', e.target.value as ThermalWidthFitMode)
+                  }
+                  className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                >
+                  <option value="auto_safe">auto_safe (Default)</option>
+                  <option value="full_paper">full_paper</option>
+                  <option value="custom">custom</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="thermal-offset-x"
+                  className="block text-[11px] font-bold text-slate-600 mb-1"
+                >
+                  X Offset (mm)
+                </label>
+                <input
+                  id="thermal-offset-x"
+                  data-testid="thermal-offset-x"
+                  type="number"
+                  min={-10}
+                  max={10}
+                  step={0.1}
+                  value={activeThermalDraft.offsetXmm}
+                  onChange={(e) => updateThermalField('offsetXmm', Number(e.target.value))}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="thermal-offset-y"
+                  className="block text-[11px] font-bold text-slate-600 mb-1"
+                >
+                  Y Offset (mm)
+                </label>
+                <input
+                  id="thermal-offset-y"
+                  data-testid="thermal-offset-y"
+                  type="number"
+                  min={-10}
+                  max={10}
+                  step={0.1}
+                  value={activeThermalDraft.offsetYmm}
+                  onChange={(e) => updateThermalField('offsetYmm', Number(e.target.value))}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white font-mono text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600">
+              {tr(
+                language,
+                'Note: Browser Print uses your OS printer dialog and installed USB/network printer drivers. Silent printing and direct raw USB printing are not supported by every web browser.',
+                'जानकारी: ब्राउजर प्रिन्टले तपाइँको कम्प्युटर/मोबाइलको प्रिन्ट डायलग प्रयोग गर्छ। सबै ब्राउजरमा सिधा साइलेन्ट वा राअ USB प्रिन्ट सम्भव हुँदैन।',
+              )}
             </div>
           </section>
 
@@ -615,22 +1009,73 @@ export const PrinterSettingsPage: React.FC<PrinterSettingsPageProps> = ({
 
         {/* Right: Live Print Preview */}
         <section className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold text-slate-900 text-base">
               {tr(language, 'Live Receipt Preview', 'रसिद पूर्वावलोकन')}
             </h2>
-            <span className="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-xs font-bold">
-              {paperSize}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="toggle-compare-thermal-preview"
+                onClick={() => setCompareLayouts((prev) => !prev)}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-bold ${
+                  compareLayouts
+                    ? 'bg-green-700 text-white border-green-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {compareLayouts
+                  ? tr(language, 'Single View', 'एकल दृश्य')
+                  : tr(language, 'Compare 58/80mm', '58/80mm तुलना')}
+              </button>
+              <span className="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-xs font-bold">
+                {compareLayouts ? '58 vs 80mm' : paperSize}
+              </span>
+            </div>
           </div>
-          <div className="p-4 rounded-xl bg-slate-100 border border-slate-200">
-            <ReceiptView
-              bill={sampleBill}
-              settings={draftSettings}
-              paperSize={paperSize}
-              printable={true}
-            />
-          </div>
+
+          {compareLayouts ? (
+            <div
+              data-testid="thermal-comparison-preview"
+              className="space-y-3 p-3 rounded-xl bg-slate-100 border border-slate-200"
+            >
+              <div className="space-y-1.5">
+                <div className="text-xs font-extrabold text-slate-700">
+                  58mm Thermal (Safe 45mm • Font {calculateThermalFontSize(activeThermalDraft.fontSizePx, 58)}px)
+                </div>
+                <ReceiptView
+                  bill={sampleBill}
+                  settings={{ ...draftSettings, printer: { ...draftSettings.printer, paperSize: '58mm' } }}
+                  paperSize="58mm"
+                  thermalSettings={{ ...activeThermalDraft, paperWidthMm: 58 }}
+                  printable={false}
+                />
+              </div>
+              <div className="space-y-1.5 pt-2 border-t border-slate-300">
+                <div className="text-xs font-extrabold text-slate-700">
+                  80mm Thermal (Safe 68mm • Font {calculateThermalFontSize(activeThermalDraft.fontSizePx, 80)}px)
+                </div>
+                <ReceiptView
+                  bill={sampleBill}
+                  settings={{ ...draftSettings, printer: { ...draftSettings.printer, paperSize: '80mm' } }}
+                  paperSize="80mm"
+                  thermalSettings={{ ...activeThermalDraft, paperWidthMm: 80 }}
+                  printable={false}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 rounded-xl bg-slate-100 border border-slate-200">
+              <ReceiptView
+                bill={sampleBill}
+                settings={draftSettings}
+                paperSize={paperSize}
+                thermalSettings={activeThermalDraft}
+                printable={true}
+              />
+            </div>
+          )}
+
           <p className="text-xs text-slate-500 text-center">
             {tr(
               language,

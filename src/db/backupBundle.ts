@@ -268,6 +268,7 @@ function buildExcelWorkbookFromPayload(payload: BackupPayload): XLSX.WorkBook {
     { Field: 'Address (Nepali)', Value: payload.settings.addressNe ?? '' },
     { Field: 'Phone', Value: payload.settings.phone },
     { Field: 'PAN / VAT Number', Value: payload.settings.panVatNumber },
+    { Field: 'Proprietor Name', Value: payload.settings.proprietorName ?? '' },
     { Field: 'Currency', Value: payload.settings.currency },
     { Field: 'Exported At', Value: payload.exportedAt },
     { Field: 'Total Grocery Items', Value: payload.items.length },
@@ -404,6 +405,7 @@ function buildExcelWorkbookFromPayload(payload: BackupPayload): XLSX.WorkBook {
     unit: item.unit,
     piecesPerBox: item.piecesPerBox ?? '',
     piecePrice: item.piecePrice ?? '',
+    costPrice: item.costPrice ?? '',
     barcode: item.barcode ?? '',
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -437,6 +439,7 @@ function buildExcelWorkbookFromPayload(payload: BackupPayload): XLSX.WorkBook {
     { Key: 'addressNe', Value: payload.settings.addressNe ?? '' },
     { Key: 'phone', Value: payload.settings.phone },
     { Key: 'panVatNumber', Value: payload.settings.panVatNumber },
+    { Key: 'proprietorName', Value: payload.settings.proprietorName ?? '' },
     { Key: 'defaultLanguage', Value: payload.settings.defaultLanguage },
     { Key: 'defaultVatEnabled', Value: String(Boolean(payload.settings.defaultVatEnabled)) },
     { Key: 'paperSize', Value: payload.settings.printer.paperSize },
@@ -706,6 +709,7 @@ function parseExcelBytesToBackupJson(bytes: ArrayBuffer | Uint8Array): Promise<s
         if (key === 'addressNe' && val) settings.addressNe = val;
         if (key === 'phone') settings.phone = val;
         if (key === 'panVatNumber') settings.panVatNumber = val;
+        if (key === 'proprietorName' && val) settings.proprietorName = val;
         if (key === 'defaultLanguage' && (val === 'en' || val === 'ne')) {
           settings.defaultLanguage = val;
         }
@@ -753,6 +757,9 @@ function parseExcelBytesToBackupJson(bytes: ArrayBuffer | Uint8Array): Promise<s
             : {}),
           ...(Number(row.piecePrice) > 0
             ? { piecePrice: roundCurrency(Number(row.piecePrice)) }
+            : {}),
+          ...(Number(row.costPrice) > 0
+            ? { costPrice: roundCurrency(Number(row.costPrice)) }
             : {}),
           ...(String(row.barcode ?? '').trim()
             ? { barcode: String(row.barcode).trim() }

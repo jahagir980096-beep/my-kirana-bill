@@ -1,0 +1,167 @@
+/*
+ * MY KIRANA SHOP — Thermal Receipt Print Stylesheet (58mm / 80mm ONLY)
+ * Supports English + Nepali (Devanagari Unicode) ONLY.
+ * No Arabic / RTL rules.
+ */
+
+:root {
+  --thermal-paper-width: 58mm;
+  --thermal-safe-width: 45mm;
+  --thermal-content-width: 45mm;
+  --thermal-font-family: Verdana, Arial, 'Noto Sans Devanagari', 'Mangal', 'Noto Sans', sans-serif;
+  --thermal-nepali-font-family: 'Noto Sans Devanagari', 'Mangal', 'Noto Sans', sans-serif;
+  --thermal-font-size: 14px;
+  --thermal-effective-font-size: 11px;
+  --thermal-font-weight: 400;
+  --thermal-print-scale: 1;
+  --thermal-align: left;
+  --thermal-margin-top: 1.5mm;
+  --thermal-margin-right: 1.5mm;
+  --thermal-margin-bottom: 1.5mm;
+  --thermal-margin-left: 1.5mm;
+  --thermal-offset-x: -0.6mm;
+  --thermal-offset-y: 0mm;
+  --thermal-pad-left: 1.2mm;
+  --thermal-pad-right: 1.5mm;
+}
+
+.thermal-receipt {
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 1.5mm;
+  padding-top: var(--thermal-margin-top, 1.5mm);
+  padding-right: var(--thermal-pad-right, 1.5mm);
+  padding-bottom: var(--thermal-margin-bottom, 1.5mm);
+  padding-left: var(--thermal-pad-left, 1.2mm);
+  color: #000;
+  background: #fff;
+  font-family: var(--thermal-font-family, Verdana, Arial, sans-serif);
+  font-size: var(--thermal-effective-font-size, 14px);
+  font-weight: var(--thermal-font-weight, 400);
+  text-align: var(--thermal-align, left);
+  width: 100%;
+  max-width: var(--thermal-paper-width, 58mm);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  direction: ltr;
+  line-height: 1.38;
+  letter-spacing: 0.01em;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: none;
+}
+
+.thermal-receipt[data-paper="58mm"] {
+  --thermal-paper-width: 58mm;
+  --thermal-safe-width: 45mm;
+}
+
+.thermal-receipt[data-paper="80mm"] {
+  --thermal-paper-width: 80mm;
+  --thermal-safe-width: 68mm;
+}
+
+.thermal-receipt .thermal-receipt-inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--thermal-content-width, 45mm);
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.thermal-receipt .thermal-subline {
+  font-size: 0.92em;
+  line-height: 1.3;
+  color: #000;
+}
+
+.thermal-receipt .thermal-divider {
+  border-color: #000 !important;
+}
+
+.thermal-receipt .product-name-en {
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.thermal-receipt .product-name-ne {
+  text-transform: none;
+  font-family:
+    'Noto Sans Devanagari',
+    'Mangal',
+    'Noto Sans',
+    sans-serif;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.thermal-receipt .thermal-amount {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  * {
+    box-sizing: border-box;
+  }
+
+  .thermal-receipt {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: var(--thermal-paper-width, 58mm) !important;
+    max-width: var(--thermal-paper-width, 58mm) !important;
+    margin: 0 !important;
+    padding-top: var(--thermal-margin-top, 1.5mm) !important;
+    padding-right: var(--thermal-pad-right, 1.5mm) !important;
+    padding-bottom: var(--thermal-margin-bottom, 1.5mm) !important;
+    padding-left: var(--thermal-pad-left, 1.2mm) !important;
+    background: #fff !important;
+    color: #000 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    font-family: var(--thermal-font-family, Verdana, Arial, sans-serif) !important;
+    font-size: var(--thermal-effective-font-size, 11px) !important;
+    font-weight: var(--thermal-font-weight, 400) !important;
+    text-align: var(--thermal-align, left) !important;
+    line-height: 1.38 !important;
+    letter-spacing: 0.01em !important;
+    text-rendering: geometricPrecision !important;
+    -webkit-font-smoothing: none !important;
+    transform: translate(var(--thermal-offset-x, -0.6mm), var(--thermal-offset-y, 0mm))
+      scale(var(--thermal-print-scale, 1));
+    transform-origin: top left;
+    overflow: visible !important;
+    overflow-wrap: anywhere !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    page-break-after: auto;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .thermal-receipt[data-paper="58mm"] {
+    width: 58mm !important;
+    max-width: 58mm !important;
+  }
+
+  .thermal-receipt[data-paper="80mm"] {
+    width: 80mm !important;
+    max-width: 80mm !important;
+  }
+
+  .thermal-receipt .thermal-receipt-inner {
+    width: var(--thermal-content-width, 45mm) !important;
+    max-width: var(--thermal-content-width, 45mm) !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+  }
+
+  .thermal-receipt * {
+    color: #000 !important;
+    border-color: #000 !important;
+    box-shadow: none !important;
+  }
+}

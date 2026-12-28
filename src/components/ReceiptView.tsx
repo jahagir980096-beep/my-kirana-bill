@@ -9,11 +9,22 @@ import {
   toNepaliDigits,
 } from '../utils/formatters';
 import { formatDualDateTime } from '../utils/nepaliDate';
+import {
+  formatProductNameForThermal,
+} from '../services/thermalFontService';
+import {
+  getThermalCssVariables,
+  loadThermalPrinterSettings,
+  paperSizeToThermalWidth,
+  type ThermalPrinterSettings,
+} from '../services/thermalPrinterConfigService';
 
 interface ReceiptViewProps {
   bill: Bill;
   settings: ShopSettings;
   paperSize?: PaperSize;
+  /** Optional live thermal printer settings override for settings preview */
+  thermalSettings?: ThermalPrinterSettings;
   /** When true, marks this receipt as the active target for @media print */
   printable?: boolean;
   className?: string;
@@ -36,6 +47,7 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
   bill,
   settings,
   paperSize,
+  thermalSettings,
   printable = true,
   className = '',
 }) => {
@@ -97,10 +109,8 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
           <span>
             फोन / Phone: {settings.phone ? `${settings.phone} (${toNepaliDigits(settings.phone)})` : '—'}
           </span>
-          <span>
-            {settings.panVatNumber
-              ? `PAN/VAT / पान: ${settings.panVatNumber} (${toNepaliDigits(settings.panVatNumber)})`
-              : 'मुद्रा / Currency: NPR (रु.)'}
+          <span data-testid="a4-top-proprietor">
+            प्रोप्राइटर / Prop.: {settings.proprietorName?.trim() || '—'}
           </span>
         </div>
 
@@ -167,21 +177,27 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             {bill.customerName || ''}
           </span>
         </div>
-        <div className="flex items-baseline gap-2 mb-2.5">
+        <div className="flex items-baseline gap-2 mb-1.5">
           <span className="whitespace-nowrap font-semibold">
             ठेगाना / फोन (Address / Phone):
           </span>
           <span className="flex-1 border-b border-dotted border-gray-800 min-h-[18px] px-1 font-bold">
-            {[
-              bill.customerPhone
-                ? `${bill.customerPhone} (${toNepaliDigits(bill.customerPhone)})`
-                : '',
-              bill.customerPanVat
-                ? `PAN/VAT: ${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})`
-                : '',
-            ]
-              .filter(Boolean)
-              .join('  |  ')}
+            {bill.customerPhone
+              ? `${bill.customerPhone} (${toNepaliDigits(bill.customerPhone)})`
+              : ''}
+          </span>
+        </div>
+        <div
+          data-testid="a4-buyer-pan-row"
+          className="flex items-baseline gap-2 mb-2.5"
+        >
+          <span className="whitespace-nowrap font-semibold">
+            खरीददारको पान/भ्याट (Buyer&apos;s PAN/VAT):
+          </span>
+          <span className="flex-1 border-b border-dotted border-gray-800 min-h-[18px] px-1 font-extrabold font-mono">
+            {bill.customerPanVat
+              ? `${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})`
+              : ''}
           </span>
         </div>
 
@@ -456,77 +472,89 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
     );
   }
 
-  const widthClass = effectivePaper === '80mm' ? 'max-w-[320px]' : 'max-w-[260px]';
-  const fontSizeClass = effectivePaper === '80mm' ? 'text-xs' : 'text-[11px]';
+  const widthClass = effectivePaper === '80mm' ? 'max-w-[340px]' : 'max-w-[270px]';
   const dualDate = formatDualDateTime(bill.createdAt);
+  const activeThermal: ThermalPrinterSettings = {
+    ...(thermalSettings ?? loadThermalPrinterSettings()),
+    paperWidthMm: paperSizeToThermalWidth(effectivePaper),
+  };
+  const thermalVars = getThermalCssVariables(activeThermal) as React.CSSProperties;
 
   return (
     <div
       data-paper={effectivePaper}
       data-testid="receipt-view"
+      style={thermalVars}
       className={[
         printable ? 'thermal-receipt-print' : '',
-        'mx-auto w-full bg-white text-slate-950 font-mono leading-snug border border-slate-200 rounded-lg shadow-sm p-3.5 select-text',
+        'thermal-receipt mx-auto w-full bg-white text-black leading-snug border border-slate-300 rounded-lg shadow-sm select-text',
         widthClass,
-        fontSizeClass,
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
+      <div className="thermal-receipt-inner">
       {/* Shop Header */}
-      <div className="text-center space-y-0.5 pb-2 border-b border-dashed border-slate-400">
+      <div className="thermal-divider text-center space-y-0.5 pb-2 border-b border-dashed border-black">
         {settings.shopNameEn && (
-          <div className="font-bold text-sm tracking-wide uppercase">
+          <div className="font-extrabold text-[1.18em] tracking-wide uppercase">
             {settings.shopNameEn}
           </div>
         )}
         {settings.shopNameNe && (
-          <div className="font-semibold text-sm">{settings.shopNameNe}</div>
+          <div className="product-name-ne font-bold text-[1.08em]">{settings.shopNameNe}</div>
         )}
         {settings.address && (
-          <div className="text-slate-700 break-words">{settings.address}</div>
+          <div className="text-black break-words">{settings.address}</div>
         )}
         {settings.addressNe && settings.addressNe !== settings.address && (
-          <div className="text-slate-700 break-words">{settings.addressNe}</div>
+          <div className="product-name-ne text-black break-words">{settings.addressNe}</div>
         )}
         {settings.phone && (
-          <div className="text-slate-700">
+          <div className="text-black">
             <div>Tel: {settings.phone}</div>
-            <div className="text-[10px]">फोन: {toNepaliDigits(settings.phone)}</div>
+            <div className="thermal-subline product-name-ne">फोन: {toNepaliDigits(settings.phone)}</div>
           </div>
         )}
         {settings.panVatNumber && (
-          <div className="text-slate-700">
+          <div className="text-black">
             <div>PAN/VAT: {settings.panVatNumber}</div>
-            <div className="text-[10px]">पान/भ्याट: {toNepaliDigits(settings.panVatNumber)}</div>
+            <div className="thermal-subline product-name-ne">पान/भ्याट: {toNepaliDigits(settings.panVatNumber)}</div>
+          </div>
+        )}
+        {settings.proprietorName?.trim() && (
+          <div className="text-black">
+            <div className="thermal-subline product-name-ne">
+              प्रोप्राइटर / Prop.: {settings.proprietorName.trim()}
+            </div>
           </div>
         )}
         {bill.vatEnabled && (
-          <div className="font-bold text-[10px] uppercase tracking-wider pt-0.5">
+          <div className="font-extrabold text-[0.95em] uppercase tracking-wider pt-0.5">
             कर बीजक / TAX INVOICE
           </div>
         )}
       </div>
 
       {/* Bill Metadata */}
-      <div className="py-2 border-b border-dashed border-slate-400 space-y-0.5">
+      <div className="thermal-divider py-2 border-b border-dashed border-black space-y-0.5">
         <div className="flex justify-between gap-2">
-          <span className="font-semibold">Bill No / बिल नं:</span>
-          <span className="font-bold text-right">
+          <span className="font-bold">Bill No / बिल नं:</span>
+          <span className="font-extrabold text-right">
             {bill.billNumber} / {toNepaliDigits(bill.billNumber)}
           </span>
         </div>
         <div className="flex justify-between gap-2" data-testid="receipt-date-dual">
-          <span>Date / मिति:</span>
+          <span className="font-semibold">Date / मिति:</span>
           <span className="text-right">
             <div className="font-semibold">
               {dualDate.bsEn} {dualDate.timeEn}
             </div>
-            <div className="text-[10px] text-slate-700">
+            <div className="thermal-subline">
               {dualDate.adEn}
             </div>
-            <div className="text-[10px] text-slate-600">
+            <div className="thermal-subline product-name-ne">
               {dualDate.lineNe} {dualDate.timeNe}
             </div>
           </span>
@@ -534,7 +562,7 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
         {bill.customerName && (
           <div className="flex justify-between gap-2">
             <span>Customer / ग्राहक:</span>
-            <span className="text-right break-words">{bill.customerName}</span>
+            <span className="text-right font-semibold break-words">{bill.customerName}</span>
           </div>
         )}
         {bill.customerPhone && (
@@ -542,18 +570,18 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             <span>Phone / फोन:</span>
             <span className="text-right">
               <div>{bill.customerPhone}</div>
-              <div className="text-[10px] text-slate-600">
+              <div className="thermal-subline product-name-ne">
                 {toNepaliDigits(bill.customerPhone)}
               </div>
             </span>
           </div>
         )}
         {bill.customerPanVat && (
-          <div className="flex justify-between gap-2">
+          <div className="flex justify-between gap-2 font-bold">
             <span>Buyer PAN / पान:</span>
             <span className="text-right">
-              <div>{bill.customerPanVat}</div>
-              <div className="text-[10px] text-slate-600">
+              <div className="font-extrabold">{bill.customerPanVat}</div>
+              <div className="thermal-subline product-name-ne">
                 {toNepaliDigits(bill.customerPanVat)}
               </div>
             </span>
@@ -562,12 +590,13 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
       </div>
 
       {/* Line Items */}
-      <div className="py-2 border-b border-dashed border-slate-400 space-y-2">
+      <div className="thermal-divider py-2 border-b border-dashed border-black space-y-2">
         {bill.items.map((item) => {
-          const displayName =
-            item.nameEn && item.nameNe && item.nameEn !== item.nameNe
-              ? `${item.nameEn} (${item.nameNe})`
-              : item.nameEn || item.nameNe;
+          const { enUpper, neOriginal } = formatProductNameForThermal(
+            item.nameEn,
+            item.nameNe,
+          );
+          const hasDistinctNe = Boolean(neOriginal && neOriginal !== item.nameEn?.trim());
           const qtyEn = formatQuantity(item.quantity, item.quantityUnit, 'en');
           const qtyNe = toNepaliDigits(formatQuantity(item.quantity, item.quantityUnit, 'ne'));
           const rateCompact = formatRateCompact(item.rate);
@@ -585,20 +614,35 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
 
           return (
             <div key={item.id} className="space-y-0.5">
-              <div className="font-semibold text-slate-900 break-words">
-                {displayName}
+              <div className="font-bold text-black break-words">
+                {enUpper ? (
+                  <span className="product-name-en">{enUpper}</span>
+                ) : null}
+                {hasDistinctNe ? (
+                  <>
+                    {enUpper ? ' (' : ''}
+                    <span className="product-name-ne">{neOriginal}</span>
+                    {enUpper ? ')' : ''}
+                  </>
+                ) : !enUpper && neOriginal ? (
+                  <span className="product-name-ne">{neOriginal}</span>
+                ) : null}
               </div>
-              <div className="flex justify-between gap-2 text-slate-800">
+              <div className="flex justify-between gap-2 text-black">
                 <span>
                   {qtyEn} {boxNote?.en ?? ''} × {rateEn}
                 </span>
-                <span className="font-semibold whitespace-nowrap">= {amountEn}</span>
+                <span className="thermal-amount font-bold whitespace-nowrap">
+                  = {amountEn}
+                </span>
               </div>
-              <div className="flex justify-between gap-2 text-[10px] text-slate-600">
-                <span>
+              <div className="thermal-subline flex justify-between gap-2 text-black">
+                <span className="product-name-ne">
                   {qtyNe} {boxNote?.ne ?? ''} × {rateNe}
                 </span>
-                <span className="whitespace-nowrap">= {amountNe}</span>
+                <span className="thermal-amount product-name-ne whitespace-nowrap">
+                  = {amountNe}
+                </span>
               </div>
             </div>
           );
@@ -606,12 +650,12 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
       </div>
 
       {/* Totals */}
-      <div className="py-2 border-b border-dashed border-slate-400 space-y-1">
+      <div className="thermal-divider py-2 border-b border-dashed border-black space-y-1">
         <div className="flex justify-between gap-2">
           <span>Subtotal / उप-जम्मा:</span>
           <span className="text-right">
-            <div>{formatRs(bill.subtotal)}</div>
-            <div className="text-[10px] text-slate-600">{formatRsNe(bill.subtotal)}</div>
+            <div className="thermal-amount font-semibold">{formatRs(bill.subtotal)}</div>
+            <div className="thermal-subline product-name-ne thermal-amount">{formatRsNe(bill.subtotal)}</div>
           </span>
         </div>
         <div className="flex justify-between gap-2">
@@ -623,8 +667,8 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             :
           </span>
           <span className="text-right">
-            <div>{formatRs(bill.discount)}</div>
-            <div className="text-[10px] text-slate-600">{formatRsNe(bill.discount)}</div>
+            <div className="thermal-amount font-semibold">{formatRs(bill.discount)}</div>
+            <div className="thermal-subline product-name-ne thermal-amount">{formatRsNe(bill.discount)}</div>
           </span>
         </div>
         {bill.vatEnabled && (
@@ -632,21 +676,21 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             <div className="flex justify-between gap-2">
               <span>Taxable / करयोग्य:</span>
               <span className="text-right">
-                <div>
+                <div className="thermal-amount">
                   {formatRs(bill.taxableAmount ?? Math.max(0, bill.subtotal - bill.discount))}
                 </div>
-                <div className="text-[10px] text-slate-600">
+                <div className="thermal-subline product-name-ne thermal-amount">
                   {formatRsNe(bill.taxableAmount ?? Math.max(0, bill.subtotal - bill.discount))}
                 </div>
               </span>
             </div>
-            <div className="flex justify-between gap-2 font-semibold">
+            <div className="flex justify-between gap-2 font-bold">
               <span>
                 VAT / भ्याट ({bill.vatRate ?? 13}% / {toNepaliDigits(bill.vatRate ?? 13)}%):
               </span>
               <span className="text-right">
-                <div>+{formatRs(bill.vatAmount ?? 0)}</div>
-                <div className="text-[10px] text-slate-600">
+                <div className="thermal-amount">+{formatRs(bill.vatAmount ?? 0)}</div>
+                <div className="thermal-subline product-name-ne thermal-amount">
                   +{formatRsNe(bill.vatAmount ?? 0)}
                 </div>
               </span>
@@ -657,25 +701,25 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
           <div className="flex justify-between gap-2">
             <span>Round Off / राउन्डिङ:</span>
             <span className="text-right">
-              <div>
+              <div className="thermal-amount">
                 {bill.roundOff > 0 ? '+' : '-'}
                 {formatRs(Math.abs(bill.roundOff))}
               </div>
-              <div className="text-[10px] text-slate-600">
+              <div className="thermal-subline product-name-ne thermal-amount">
                 {bill.roundOff > 0 ? '+' : '-'}
                 {formatRsNe(Math.abs(bill.roundOff))}
               </div>
             </span>
           </div>
         )}
-        <div className="flex justify-between gap-2 pt-1 text-sm font-extrabold border-t border-dotted border-slate-300">
+        <div className="thermal-divider flex justify-between gap-2 pt-1.5 text-[1.14em] font-extrabold border-t border-dashed border-black">
           <span>
             TOTAL
-            <div className="text-[11px] font-bold">कुल जम्मा:</div>
+            <div className="product-name-ne text-[0.92em] font-bold">कुल जम्मा:</div>
           </span>
           <span className="text-right">
-            <div>{formatNPR(bill.total, false)}</div>
-            <div className="text-xs font-bold">
+            <div className="thermal-amount">{formatNPR(bill.total, false)}</div>
+            <div className="product-name-ne thermal-amount text-[0.92em] font-bold">
               {formatRsNe(bill.total, !Number.isInteger(bill.total))}
             </div>
           </span>
@@ -692,8 +736,8 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
               <div className="flex justify-between gap-2">
                 <span>Paid / बुझाएको:</span>
                 <span className="text-right">
-                  <div>{formatRs(bill.paidAmount ?? 0)}</div>
-                  <div className="text-[10px] text-slate-600">
+                  <div className="thermal-amount font-semibold">{formatRs(bill.paidAmount ?? 0)}</div>
+                  <div className="thermal-subline product-name-ne thermal-amount">
                     {formatRsNe(bill.paidAmount ?? 0)}
                   </div>
                 </span>
@@ -702,8 +746,8 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
             <div className="flex justify-between gap-2 font-extrabold">
               <span>Due / बाँकी रकम:</span>
               <span className="text-right">
-                <div>{formatRs(bill.dueAmount ?? bill.total)}</div>
-                <div className="text-[10px]">
+                <div className="thermal-amount">{formatRs(bill.dueAmount ?? bill.total)}</div>
+                <div className="thermal-subline product-name-ne thermal-amount">
                   {formatRsNe(bill.dueAmount ?? bill.total)}
                 </div>
               </span>
@@ -719,31 +763,32 @@ export const ReceiptView: React.FC<ReceiptViewProps> = ({
                 <span className="text-right font-semibold">
                   {bill.receivedCurrency === 'INR' && bill.receivedInrAmount ? (
                     <>
-                      <div>₹{bill.receivedInrAmount} INR</div>
-                      <div className="text-[10px] text-slate-600">
+                      <div className="thermal-amount">₹{bill.receivedInrAmount} INR</div>
+                      <div className="thermal-subline thermal-amount">
                         = {formatRs(bill.cashReceived)}
                       </div>
                     </>
                   ) : (
-                    <div>{formatRs(bill.cashReceived)}</div>
+                    <div className="thermal-amount">{formatRs(bill.cashReceived)}</div>
                   )}
                 </span>
               </div>
               <div className="flex justify-between gap-2 font-bold">
                 <span>Return / फिर्ता:</span>
-                <span>{formatRs(bill.changeReturned ?? 0)}</span>
+                <span className="thermal-amount">{formatRs(bill.changeReturned ?? 0)}</span>
               </div>
             </>
           )}
       </div>
 
       {/* Footer */}
-      <div className="pt-2 text-center space-y-0.5">
-        <div className="font-semibold">धन्यवाद!</div>
-        <div>फेरि आउनुहोला।</div>
-        <div className="text-[10px] text-slate-600 pt-0.5">
-          Thank you! Visit again.
+      <div className="pt-2 text-center space-y-0.5 text-black">
+        <div className="font-bold product-name-ne text-[1.05em]">धन्यवाद!</div>
+        <div className="product-name-ne font-semibold">फेरि आउनुहोला।</div>
+        <div className="thermal-subline pt-0.5 font-semibold">
+          Thank you &amp; visit again
         </div>
+      </div>
       </div>
     </div>
   );

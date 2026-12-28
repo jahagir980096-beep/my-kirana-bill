@@ -200,6 +200,21 @@ describe('escpos encoding', () => {
     expect(decoded).toContain('Thank you! Visit again.');
   });
 
+  it('includes Buyer PAN/VAT separately from fixed seller PAN/VAT in ESC/POS text receipt', () => {
+    const settings = makeSettings({ panVatNumber: '601234567' });
+    const bill = makeBill({
+      customerName: 'Shree Ganesh Store',
+      customerPhone: '9801234567',
+      customerPanVat: '301234567',
+    });
+    const bytes = encodeEscPosTextReceipt(bill, settings);
+    const decoded = new TextDecoder('ascii').decode(bytes);
+
+    expect(decoded).toContain('PAN/VAT: 601234567');
+    expect(decoded).toContain('Buyer PAN/VAT: 301234567');
+    expect(decoded).toContain('Customer: Shree Ganesh Store');
+  });
+
   it('encodes 1-bit monochrome bitmap with GS v 0 header and exact xL/xH/yL/yH dimensions', () => {
     // 58mm width = 384px -> 48 bytes wide, height = 100px
     const widthPixels = 384;

@@ -228,27 +228,27 @@ export const CustomItemModal: React.FC<CustomItemModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="mobile-modal-backdrop bg-slate-900/60 flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tr(language, 'Add Custom Item', 'अन्य वस्तु थप्नुहोस्')}
     >
-      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3.5 bg-green-50 border-b border-green-100">
-          <h2 className="font-bold text-slate-900 text-lg">
+      <div className="mobile-modal-sheet bg-white w-full sm:max-w-md rounded-2xl shadow-xl border border-slate-200 flex flex-col overflow-hidden">
+        <div className="shrink-0 flex items-center justify-between px-3.5 py-2.5 sm:px-4 sm:py-3.5 bg-green-50 border-b border-green-100">
+          <h2 className="font-bold text-slate-900 text-base sm:text-lg">
             {tr(language, 'Add Custom Item', 'अन्य वस्तु थप्नुहोस्')}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={tr(language, 'Close', 'बन्द गर्नुहोस्')}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white"
+            className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4 overflow-y-auto">
+        <form onSubmit={handleSubmit} className="mobile-modal-scroll flex-1 min-h-0 p-3 sm:p-4 space-y-3 sm:space-y-4">
           <div>
             <label
               htmlFor="custom-item-name"

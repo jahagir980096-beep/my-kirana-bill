@@ -40,6 +40,8 @@ export interface GroceryItem {
   piecesPerBox?: number;
   /** Optional custom selling price per piece (if omitted, auto-calculates price / piecesPerBox) */
   piecePrice?: number;
+  /** Optional internal purchase/cost price per Box or unit (never printed on customer bills) */
+  costPrice?: number;
   barcode?: string;
   createdAt: number;
   updatedAt: number;
@@ -116,6 +118,7 @@ export interface ShopSettings {
   addressNe?: string;
   phone: string;
   panVatNumber: string;
+  proprietorName?: string;
   currency: 'NPR';
   defaultLanguage: Language;
   defaultVatEnabled?: boolean;

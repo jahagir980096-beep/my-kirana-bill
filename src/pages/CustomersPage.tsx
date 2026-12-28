@@ -1053,13 +1053,13 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         {/* Record Payment Modal */}
         {showPaymentModal && (
           <div
-            className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+            className="mobile-modal-backdrop bg-slate-900/60 flex items-center justify-center p-2 sm:p-4"
             role="dialog"
             aria-modal="true"
           >
             <form
               onSubmit={handleSavePayment}
-              className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden"
+              className="mobile-modal-sheet mobile-modal-scroll bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md"
             >
               <div className="px-4 py-3.5 bg-green-50 border-b border-green-100 flex items-center justify-between">
                 <h2 className="font-extrabold text-slate-900 text-base">
@@ -1192,13 +1192,13 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   function renderCustomerModal() {
     return (
       <div
-        className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+        className="mobile-modal-backdrop bg-slate-900/60 flex items-center justify-center p-2 sm:p-4"
         role="dialog"
         aria-modal="true"
       >
         <form
           onSubmit={handleSaveCustomerForm}
-          className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden"
+          className="mobile-modal-sheet mobile-modal-scroll bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md"
         >
           <div className="px-4 py-3.5 bg-green-50 border-b border-green-100 flex items-center justify-between">
             <h2 className="font-extrabold text-slate-900 text-base">

@@ -8,6 +8,15 @@ import {
 } from './receiptFormatter';
 import { formatDualDate } from '../utils/nepaliDate';
 import { toNepaliDigits } from '../utils/formatters';
+import {
+  buildThermalFontStack,
+  ensureThermalFontLoaded,
+  formatProductNameForThermal,
+} from '../services/thermalFontService';
+import {
+  loadThermalPrinterSettings,
+  paperSizeToThermalWidth,
+} from '../services/thermalPrinterConfigService';
 
 const ESC = 0x1b;
 const GS = 0x1d;
@@ -96,6 +105,10 @@ export function encodeEscPosTextReceipt(bill: Bill, settings: ShopSettings): Uin
   const customerPhone = toAsciiSafe(bill.customerPhone || '');
   if (customerPhone) {
     push(encodeAsciiLine(`Phone: ${customerPhone}`));
+  }
+  const customerPanVat = toAsciiSafe(bill.customerPanVat || '');
+  if (customerPanVat) {
+    push(encodeAsciiLine(`Buyer PAN/VAT: ${customerPanVat}`));
   }
 
   // Items
@@ -245,29 +258,21 @@ export async function renderReceiptToEscPosRaster(
     return encodeEscPosTextReceipt(bill, settings);
   }
 
-  // Wait briefly for web fonts (Noto Sans Devanagari) without hanging offline
-  if (typeof document.fonts !== 'undefined' && document.fonts?.ready) {
-    try {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => setTimeout(resolve, 400)),
-      ]);
-    } catch {
-      // Ignore font load errors offline
-    }
-  }
+  const thermal = loadThermalPrinterSettings();
+  await ensureThermalFontLoaded(thermal.fontFamily, 350);
 
-  const is80mm = settings.printer.paperSize === '80mm';
+  const paperWidth = paperSizeToThermalWidth(settings.printer.paperSize);
+  const is80mm = paperWidth === 80;
   const width = getPaperPixelWidth(settings.printer.paperSize);
   const paddingX = is80mm ? 16 : 8;
   const maxTextWidth = width - paddingX * 2;
-  const fontFamily =
-    '"Noto Sans Devanagari", "Inter", "Mangal", "Lohit Devanagari", sans-serif';
+  const fontFamily = buildThermalFontStack(thermal.fontFamily);
 
-  const titleSize = is80mm ? 34 : 26;
-  const subtitleSize = is80mm ? 26 : 22;
-  const bodySize = is80mm ? 24 : 20;
-  const totalSize = is80mm ? 30 : 24;
+  const titleSize = is80mm ? 36 : 28;
+  const subtitleSize = is80mm ? 28 : 24;
+  const bodySize = is80mm ? 26 : 22;
+  const totalSize = is80mm ? 32 : 28;
+  const defaultBold = thermal.fontWeight === 700;
 
   const specs: CanvasLineSpec[] = [];
 
@@ -347,12 +352,33 @@ export async function renderReceiptToEscPosRaster(
       fontSize: bodySize,
     });
   }
+  if (bill.customerPanVat?.trim()) {
+    specs.push({
+      text: `Buyer PAN/VAT: ${bill.customerPanVat.trim()}`,
+      align: 'left',
+      fontSize: bodySize,
+      bold: true,
+    });
+    specs.push({
+      text: `खरीददार पान/भ्याट: ${toNepaliDigits(bill.customerPanVat.trim())}`,
+      align: 'left',
+      fontSize: bodySize,
+    });
+  }
 
   specs.push({ text: '', align: 'left', fontSize: bodySize, isDivider: true });
 
   for (const item of bill.items) {
+    const { enUpper, neOriginal } = formatProductNameForThermal(
+      item.nameEn,
+      item.nameNe,
+    );
+    const rasterDisplayName =
+      enUpper && neOriginal && neOriginal !== item.nameEn?.trim()
+        ? `${enUpper} (${neOriginal})`
+        : enUpper || neOriginal || formatItemDisplayName(item);
     specs.push({
-      text: formatItemDisplayName(item),
+      text: rasterDisplayName,
       align: 'left',
       fontSize: bodySize,
       bold: true,
@@ -417,10 +443,10 @@ export async function renderReceiptToEscPosRaster(
       continue;
     }
 
-    const weight = spec.bold ? '700' : '500';
+    const weight = spec.bold || defaultBold ? '700' : '600';
     ctx.font = `${weight} ${spec.fontSize}px ${fontFamily}`;
     const wrapped = wrapTextForCanvas(ctx, spec.text, maxTextWidth);
-    const rowHeight = Math.ceil(spec.fontSize * 1.45);
+    const rowHeight = Math.ceil(spec.fontSize * 1.48);
     for (const line of wrapped) {
       renderedRows.push({
         text: line,
@@ -468,7 +494,7 @@ export async function renderReceiptToEscPosRaster(
       continue;
     }
 
-    const weight = row.bold ? '700' : '500';
+    const weight = row.bold || defaultBold ? '700' : '600';
     ctx.font = `${weight} ${row.fontSize}px ${fontFamily}`;
     if (row.align === 'center') {
       ctx.textAlign = 'center';
@@ -493,7 +519,7 @@ export async function renderReceiptToEscPosRaster(
       const b = pixels[idx + 2];
       const a = pixels[idx + 3];
       const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (a > 128 && luminance < 180) {
+      if (a > 110 && luminance < 195) {
         const byteIndex = py * widthBytes + (px >> 3);
         monoBitmap[byteIndex] |= 1 << (7 - (px & 7));
       }

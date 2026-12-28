@@ -223,6 +223,12 @@ export async function saveItem(
     item.piecePrice > 0
       ? roundCurrency(item.piecePrice)
       : undefined;
+  const cp =
+    typeof item.costPrice === 'number' &&
+    Number.isFinite(item.costPrice) &&
+    item.costPrice > 0
+      ? roundCurrency(item.costPrice)
+      : undefined;
 
   const record: GroceryItem = {
     id: existing ? existing.id : item.id || generateId('item'),
@@ -232,6 +238,7 @@ export async function saveItem(
     unit: item.unit,
     ...(ppb ? { piecesPerBox: ppb } : {}),
     ...(pp ? { piecePrice: pp } : {}),
+    ...(cp ? { costPrice: cp } : {}),
     ...(trimmedBarcode ? { barcode: trimmedBarcode } : {}),
     createdAt: existing ? existing.createdAt : now,
     updatedAt: now,
@@ -646,6 +653,7 @@ export async function saveShopSettings(settings: ShopSettings): Promise<ShopSett
   await initDatabase();
   const db = await getDatabase();
   const trimmedAddressNe = settings.addressNe?.trim();
+  const trimmedProprietorName = settings.proprietorName?.trim();
   const rawPaperSize = settings.printer?.paperSize;
   const paperSize =
     rawPaperSize === '80mm' || rawPaperSize === 'A4' ? rawPaperSize : '58mm';
@@ -658,6 +666,7 @@ export async function saveShopSettings(settings: ShopSettings): Promise<ShopSett
     ...(trimmedAddressNe ? { addressNe: trimmedAddressNe } : {}),
     phone: settings.phone.trim(),
     panVatNumber: settings.panVatNumber.trim(),
+    ...(trimmedProprietorName ? { proprietorName: trimmedProprietorName } : {}),
     currency: 'NPR',
     defaultLanguage: settings.defaultLanguage === 'ne' ? 'ne' : 'en',
     ...(settings.defaultVatEnabled ? { defaultVatEnabled: true } : {}),

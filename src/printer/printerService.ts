@@ -6,6 +6,7 @@ import {
   type BluetoothPrinterDevice,
 } from './nativeBluetoothPlugin';
 import { createSampleTestBill, formatReceiptText } from './receiptFormatter';
+import { loadThermalPrinterSettings } from '../services/thermalPrinterConfigService';
 
 export type { BluetoothPrinterDevice };
 
@@ -256,11 +257,12 @@ function ensureDynamicPrintPageStyle(paperSize: ShopSettings['printer']['paperSi
   }
   if (paperSize === 'A4') {
     styleEl.textContent = '@page { size: A4 portrait; margin: 8mm; }';
-  } else if (paperSize === '80mm') {
-    styleEl.textContent = '@page { size: 80mm auto; margin: 0; }';
-  } else {
-    styleEl.textContent = '@page { size: 58mm auto; margin: 0; }';
+    return;
   }
+  const thermal = loadThermalPrinterSettings();
+  const widthMm = paperSize === '80mm' ? 80 : 58;
+  const margins = `${thermal.marginTopMm}mm ${thermal.marginRightMm}mm ${thermal.marginBottomMm}mm ${thermal.marginLeftMm}mm`;
+  styleEl.textContent = `@page { size: ${widthMm}mm auto; margin: ${margins}; }`;
 }
 
 function printViaBrowser(settings: ShopSettings): PrintResult {

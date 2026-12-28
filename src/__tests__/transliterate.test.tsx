@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { transliterateToNepali, containsDevanagari } from '../utils/transliterate';
 import { App } from '../App';
@@ -191,6 +191,76 @@ describe('Shop Settings Auto-Nepali UI', () => {
     fireEvent.change(screen.getByLabelText(/Box Price/i), { target: { value: '580' } });
     expect(screen.getByTestId('item-piece-price')).toHaveValue(19.33);
     expect(screen.getByTestId('item-auto-piece-summary')).toHaveTextContent('NPR 19.33');
+  });
+
+  it('calculates Wholesale vs Retail profit (cost 490, box 500, 30 pcs, retail 20) and toggles cleanly in SmartWeightModal', async () => {
+    const { ItemsPage } = await import('../pages/ItemsPage');
+    const { SmartWeightModal } = await import('../components/SmartWeightModal');
+
+    // 1. ItemsPage profit breakdown
+    const { unmount } = render(
+      <I18nProvider>
+        <ItemsPage items={[]} onItemsChanged={() => {}} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId('add-new-item-btn'));
+    fireEvent.change(screen.getByLabelText(/Unit/i), { target: { value: 'Box' } });
+    fireEvent.change(screen.getByLabelText(/Box Price/i), { target: { value: '500' } });
+    expect(screen.getByTestId('item-piece-price')).toHaveValue(16.67);
+    fireEvent.change(screen.getByTestId('item-piece-price'), { target: { value: '20' } });
+    fireEvent.change(screen.getByTestId('item-cost-price'), { target: { value: '490' } });
+
+    const summary = screen.getByTestId('item-auto-piece-summary');
+    expect(summary).toHaveTextContent('NPR 16.67');
+    expect(summary).toHaveTextContent('NPR 600.00');
+    expect(summary).toHaveTextContent('Retail Profit: +NPR 110.00');
+    expect(summary).toHaveTextContent('Wholesale Profit: +NPR 10.00');
+    unmount();
+
+    // 2. SmartWeightModal 1-tap Wholesale (Box) vs Retail (Piece) vs Wholesale (Piece)
+    const rumPum = {
+      id: 'item-rumpum',
+      nameEn: 'Rum Pum',
+      nameNe: 'रमपम',
+      price: 500,
+      unit: 'Box' as const,
+      piecesPerBox: 30,
+      piecePrice: 20,
+      costPrice: 490,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const onConfirm = vi.fn();
+    render(
+      <I18nProvider>
+        <SmartWeightModal item={rumPum} onConfirm={onConfirm} onClose={() => {}} />
+      </I18nProvider>,
+    );
+
+    // Default Wholesale Box: Rs. 500
+    expect(screen.getByTestId('smart-calculated-amount')).toHaveTextContent('NPR 500.00');
+    expect(screen.getByTestId('unit-toggle-Box')).toHaveTextContent('Wholesale (Box)');
+    expect(screen.getByTestId('unit-toggle-Piece')).toHaveTextContent('Retail (Piece)');
+
+    // Switch to Retail Piece: defaults to Rs. 20/pc
+    fireEvent.click(screen.getByTestId('unit-toggle-Piece'));
+    expect(screen.getByTestId('smart-rate-input')).toHaveValue(20);
+    expect(screen.getByTestId('smart-calculated-amount')).toHaveTextContent('NPR 20.00');
+
+    // 1-tap Wholesale per-pc preset: Rs. 16.67/pc
+    fireEvent.click(screen.getByTestId('rate-preset-wholesale'));
+    expect(screen.getByTestId('smart-rate-input')).toHaveValue(16.67);
+    expect(screen.getByTestId('smart-calculated-amount')).toHaveTextContent('NPR 16.67');
+
+    // Switch back to Retail preset: Rs. 20/pc
+    fireEvent.click(screen.getByTestId('rate-preset-retail'));
+    expect(screen.getByTestId('smart-rate-input')).toHaveValue(20);
+    expect(screen.getByTestId('smart-calculated-amount')).toHaveTextContent('NPR 20.00');
+
+    // Switch back to Wholesale Box: Rs. 500
+    fireEvent.click(screen.getByTestId('unit-toggle-Box'));
+    expect(screen.getByTestId('smart-rate-input')).toHaveValue(500);
+    expect(screen.getByTestId('smart-calculated-amount')).toHaveTextContent('NPR 500.00');
   });
 
   it('toggles 13% VAT default ON and back OFF reliably with instant auto-save', async () => {

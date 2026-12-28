@@ -15,6 +15,7 @@
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+    overflow-x: clip;
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
   }
@@ -22,6 +23,7 @@
   body {
     margin: 0;
     min-height: 100dvh;
+    overflow-x: clip;
     background-color: #f8fafc;
     color: #0f172a;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -56,6 +58,47 @@
   textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
   select:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl) {
     font-size: 16px !important;
+  }
+
+  html[data-keyboard-open="true"] body:has([role="dialog"]) {
+    overflow: hidden;
+  }
+}
+
+/* Keyboard-safe modal containers powered by live visualViewport height (with 100dvh fallback) */
+.mobile-modal-backdrop {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-vv-top, 0px);
+  height: var(--app-vv-height, 100dvh);
+  z-index: 50;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.mobile-modal-sheet {
+  max-height: calc(var(--app-vv-height, 100dvh) - 12px);
+  overflow-x: hidden;
+}
+
+.mobile-modal-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+@media screen and (max-width: 639px) {
+  html[data-keyboard-open="true"] .mobile-modal-backdrop {
+    align-items: flex-start !important;
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
+  }
+
+  html[data-keyboard-open="true"] .mobile-modal-sheet {
+    max-height: calc(var(--app-vv-height, 100dvh) - 12px) !important;
+    border-radius: 16px !important;
   }
 }
 
@@ -117,7 +160,7 @@
     transform: none !important;
   }
 
-  .thermal-receipt-print {
+  .thermal-receipt-print:not(.thermal-receipt) {
     display: block !important;
     visibility: visible !important;
     position: static !important;
@@ -135,13 +178,13 @@
     break-inside: avoid;
   }
 
-  .thermal-receipt-print[data-paper="58mm"] {
+  .thermal-receipt-print:not(.thermal-receipt)[data-paper="58mm"] {
     width: 58mm !important;
     max-width: 58mm !important;
     font-size: 11px !important;
   }
 
-  .thermal-receipt-print[data-paper="80mm"] {
+  .thermal-receipt-print:not(.thermal-receipt)[data-paper="80mm"] {
     width: 80mm !important;
     max-width: 80mm !important;
     font-size: 12px !important;

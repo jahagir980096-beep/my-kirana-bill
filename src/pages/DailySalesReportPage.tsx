@@ -120,8 +120,8 @@ export const DailySalesReportPage: React.FC<DailySalesReportPageProps> = ({
               const dual = formatDualDate(selectedDate);
               const dateLabel =
                 language === 'ne'
-                  ? `${dual.bsPrettyNe} (${dual.bsNe}) • ${dual.adNe}`
-                  : `${dual.bsPrettyEn} (${dual.bsEn}) • ${dual.adEn}`;
+                  ? `${dual.bsPrettyNe} • ${dual.adNe}`
+                  : `${dual.bsPrettyEn} • ${dual.adEn}`;
               return selectedDate === todayKey
                 ? `${tr(language, 'Today', 'आज')} — ${dateLabel}`
                 : dateLabel;
