@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.1 — leave blank to use package.json version)'
+        description: 'Release version (e.g. 1.0.7 — leave blank to use package.json version)'
         required: false
         default: ''
 
@@ -35,11 +35,13 @@ jobs:
       - name: Compute version & tag
         id: ver
         shell: bash
+        env:
+          INPUT_VER: ${{ github.event.inputs.version }}
         run: |
           PKG_VER=$(node -p "require('./package.json').version || '1.0.0'")
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            RAW="${{ github.event.inputs.version }}"
-            VER="${RAW#v}"
+          CLEAN_INPUT=$(printf '%s' "${INPUT_VER}" | tr -d '[:space:]')
+          if [ -n "${CLEAN_INPUT}" ]; then
+            VER="${CLEAN_INPUT#v}"
             TAG="v${VER}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
@@ -179,7 +181,7 @@ jobs:
           VER: ${{ needs.meta.outputs.version }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          cat > release-notes.md <<EOF
+          cat <<EOF > release-notes.md
           ## MY KIRANA BILL ${TAG} — Public Release
 
           ### Downloads
@@ -187,18 +189,26 @@ jobs:
           - **Android Mobile App (\`.apk\`)**: \`My-Kirana-Bill-${VER}.apk\` — Offline Android POS with Bluetooth & LAN thermal printer support.
           - **Offline Software Update (\`.zip\`)**: \`My-Kirana-Bill-Update-${VER}.zip\` — SHA-256 verified update package for Settings → Offline App Update.
 
+          ### What's New in ${TAG}
+          - **Buyer Shop / Customer PAN/VAT**: Always visible directly on New Bill and printed separately from fixed Seller PAN on 58mm, 80mm, A4, ESC/POS, PDF/PNG, WhatsApp, and Bill History.
+          - **A4 Shop Proprietor Name**: Top-right header now shows Shop Proprietor Name (no duplicate Seller PAN or Currency label).
+          - **Wholesale (Box) vs Retail (Piece)**: Set Box price, pieces/box, retail loose price, and optional internal cost price with live profit breakdown and 1-tap switching during billing.
+          - **Mobile Keyboard Fix**: Live visualViewport modal sizing prevents zoom, clipping, and cut-off inputs on iPhone/Android.
+          - **Real-Screen How-to-Use Video**: 1080×1920 HD tutorial guide inside Settings → About Software.
+
           *(All existing bills, customers, items, and shop settings are preserved safely during updates.)*
           EOF
+          sed -i 's/^          //' release-notes.md
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists — updating assets and notes..."
+            echo "Release ${TAG} already exists — updating assets, notes, and marking Latest..."
+            gh release upload "${TAG}" release-dist/* --clobber
             gh release edit "${TAG}" \
               --title "MY KIRANA BILL ${TAG} (Windows EXE + Android APK)" \
               --notes-file release-notes.md \
               --draft=false \
               --prerelease=false \
               --latest
-            gh release upload "${TAG}" release-dist/* --clobber
           else
             echo "Creating new public release ${TAG} at ${TARGET_SHA}..."
             gh release create "${TAG}" release-dist/* \
@@ -207,3 +217,6 @@ jobs:
               --notes-file release-notes.md \
               --latest
           fi
+
+          echo "=== Published Release ==="
+          gh release view "${TAG}" --json tagName,name,isDraft,isPrerelease,url,assets
