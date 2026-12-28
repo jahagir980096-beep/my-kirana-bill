@@ -409,6 +409,156 @@ export async function upgradeShopSyncCredentials(
   return { ok: true };
 }
 
+export interface PairingQrResponse {
+  ok: boolean;
+  code?: string;
+  expiresAt?: number;
+  lanUrls?: string[];
+  pairUrl?: string;
+  error?: string;
+}
+
+/**
+ * Parses a scanned QR string or pairing URL into `{ serverUrl, code }`.
+ * Accepts:
+ *  - `http://192.168.1.10:3000/?kirana_pair=<code>`
+ *  - JSON `{"url":"http://192.168.1.10:3000","code":"<code>"}`
+ *  - Plain 32-hex pairing code (reuses saved server URL)
+ */
+export function parsePairingPayload(raw: string): { serverUrl: string; code: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { url?: unknown; code?: unknown };
+      if (typeof parsed.code === 'string' && parsed.code.trim()) {
+        const serverUrl =
+          typeof parsed.url === 'string' && parsed.url.trim()
+            ? normalizeSyncServerUrl(parsed.url)
+            : getSavedSyncServerUrl();
+        return { serverUrl, code: parsed.code.trim() };
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const urlObj = new URL(trimmed);
+    const code = urlObj.searchParams.get('kirana_pair')?.trim() || '';
+    if (code) {
+      return { serverUrl: normalizeSyncServerUrl(urlObj.origin), code };
+    }
+  } catch {
+    // Not a full URL
+  }
+
+  if (/^[a-f0-9]{16,64}$/i.test(trimmed)) {
+    return { serverUrl: getSavedSyncServerUrl(), code: trimmed };
+  }
+
+  return null;
+}
+
+/**
+ * Requests a fresh 5-minute, one-time QR pairing code from the Shop PC sync server.
+ */
+export async function createSyncPairingQr(overrideBaseUrl?: string): Promise<PairingQrResponse> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (memorySessionToken && isLocalSyncConnected()) {
+      headers.Authorization = `Bearer ${memorySessionToken}`;
+    }
+    const res = await fetch(await resolveApiUrl('/pair/create', overrideBaseUrl), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || typeof data.code !== 'string') {
+      return {
+        ok: false,
+        error:
+          typeof data.error === 'string'
+            ? data.error
+            : 'Could not generate pairing QR code.',
+      };
+    }
+    return {
+      ok: true,
+      code: data.code,
+      expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 5 * 60 * 1000,
+      lanUrls: Array.isArray(data.lanUrls) ? (data.lanUrls as string[]) : [],
+      pairUrl: typeof data.pairUrl === 'string' ? data.pairUrl : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not reach the local sync server.',
+    };
+  }
+}
+
+/**
+ * Exchanges a scanned one-time QR pairing code for a 24-hour session token and immediately syncs.
+ */
+export async function exchangeSyncPairingCode(
+  code: string,
+  overrideBaseUrl?: string,
+): Promise<LocalSyncResult> {
+  const cleanCode = code.trim();
+  if (!cleanCode) {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: 'Invalid QR pairing code.',
+    };
+  }
+
+  try {
+    const normalizedBase =
+      overrideBaseUrl !== undefined ? normalizeSyncServerUrl(overrideBaseUrl) : getSavedSyncServerUrl();
+    const res = await fetch(await resolveApiUrl('/pair/exchange', normalizedBase), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: cleanCode }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok || typeof data.token !== 'string') {
+      return {
+        ok: false,
+        billsRestored: 0,
+        itemsRestored: 0,
+        billsPreserved: 0,
+        error:
+          typeof data.error === 'string'
+            ? data.error
+            : 'QR pairing code is invalid or expired.',
+      };
+    }
+
+    if (normalizedBase) {
+      setSavedSyncServerUrl(normalizedBase);
+    }
+    memorySessionToken = data.token;
+    memoryTokenExpiresAt =
+      typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 24 * 60 * 60 * 1000;
+    notifyListeners();
+    return syncNowWithLocalServer(normalizedBase || undefined);
+  } catch (err) {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: err instanceof Error ? err.message : 'Could not reach the Shop PC server.',
+    };
+  }
+}
+
 export async function setupShopSyncPin(
   pin: string,
   overrideBaseUrl?: string,

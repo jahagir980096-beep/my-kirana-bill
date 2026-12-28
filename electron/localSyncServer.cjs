@@ -261,6 +261,8 @@ function createDesktopSyncHttpHandler(options = {}) {
   const getPort = typeof options.getPort === 'function' ? options.getPort : () => 3000;
   const signingKey = crypto.randomBytes(32);
   const loginAttempts = new Map();
+  const pairingCodes = new Map();
+  const PAIR_TTL_MS = 5 * 60 * 1000;
 
   function resolveSafe(relativePath) {
     const resolved = path.resolve(baseDir, relativePath);
@@ -475,21 +477,21 @@ function createDesktopSyncHttpHandler(options = {}) {
   }
 
   function requireAuth(req, res) {
-    if (!isAuthConfigured()) {
-      sendJson(res, 401, { error: 'Shop Sync account is not set up yet. Set Username & Password first.' });
-      return false;
-    }
     const authHeader = req.headers.authorization || '';
-    if (!authHeader.startsWith('Bearer ')) {
-      sendJson(res, 401, { error: 'Missing authorization token.' });
+    if (authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice('Bearer '.length).trim();
+      if (verifyToken(token)) {
+        return true;
+      }
+      sendJson(res, 401, { error: 'Session expired or invalid. Scan QR code or sign in again.' });
       return false;
     }
-    const token = authHeader.slice('Bearer '.length).trim();
-    if (!verifyToken(token)) {
-      sendJson(res, 401, { error: 'Session expired or invalid. Sign in with Username & Password again.' });
+    if (!isAuthConfigured()) {
+      sendJson(res, 401, { error: 'Connect by scanning the QR code on the Shop PC or set Username & Password first.' });
       return false;
     }
-    return true;
+    sendJson(res, 401, { error: 'Missing authorization token.' });
+    return false;
   }
 
   const handler = async (req, res) => {
@@ -679,6 +681,72 @@ function createDesktopSyncHttpHandler(options = {}) {
           ok: true,
           token: session.token,
           expiresAt: session.expiresAt,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && route === '/pair/create') {
+        const isLocal = isLoopbackAddress(req.socket.remoteAddress);
+        const authHeader = req.headers.authorization || '';
+        const hasValidToken =
+          authHeader.startsWith('Bearer ') && verifyToken(authHeader.slice(7).trim());
+        if (!isLocal && !hasValidToken) {
+          sendJson(res, 401, { error: 'Open this QR generator on the Shop PC or sign in first.' });
+          return;
+        }
+        // Clean expired codes
+        const now = Date.now();
+        for (const [k, v] of pairingCodes.entries()) {
+          if (v.expiresAt <= now || v.used) pairingCodes.delete(k);
+        }
+        const code = crypto.randomBytes(16).toString('hex');
+        const expiresAt = now + PAIR_TTL_MS;
+        pairingCodes.set(code, { createdAt: now, expiresAt, used: false });
+        const port = getPort();
+        const lanUrls = getLanUrls(port);
+        const preferredBase = lanUrls[0] || `http://127.0.0.1:${port}`;
+        sendJson(res, 200, {
+          ok: true,
+          code,
+          expiresAt,
+          lanUrls,
+          pairUrl: `${preferredBase}/?kirana_pair=${code}`,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && route === '/pair/exchange') {
+        const ipKey = req.socket.remoteAddress || 'local';
+        if (!checkRateLimit(ipKey)) {
+          sendJson(res, 429, { error: 'Too many pairing attempts. Wait 5 minutes and try again.' });
+          return;
+        }
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid request.' });
+          return;
+        }
+        const code = isRecord(body) && typeof body.code === 'string' ? body.code.trim() : '';
+        const entry = code ? pairingCodes.get(code) : null;
+        if (!entry || entry.used || entry.expiresAt <= Date.now()) {
+          recordFailedAttempt(ipKey);
+          sendJson(res, 401, {
+            error: 'QR pairing code is invalid or expired. Generate a new QR code on the Shop PC.',
+          });
+          return;
+        }
+        entry.used = true;
+        pairingCodes.delete(code);
+        clearFailedAttempts(ipKey);
+        const session = issueToken();
+        const existing = readDiskPayload();
+        sendJson(res, 200, {
+          ok: true,
+          token: session.token,
+          expiresAt: session.expiresAt,
+          stats: getStats(existing),
         });
         return;
       }

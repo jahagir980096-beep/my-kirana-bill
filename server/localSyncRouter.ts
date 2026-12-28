@@ -524,21 +524,21 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
   router.use(express.json({ limit: '15mb' }));
 
   function requireAuth(req: Request, res: Response, next: NextFunction): void {
-    if (!isPinConfigured()) {
-      res.status(401).json({ error: 'Shop Sync login is not set up yet. Set Username & Password first.' });
-      return;
-    }
     const authHeader = req.headers.authorization || '';
-    if (!authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Missing authorization token.' });
+    if (authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice('Bearer '.length).trim();
+      if (verifyToken(token)) {
+        next();
+        return;
+      }
+      res.status(401).json({ error: 'Session expired or invalid. Scan QR code or sign in again.' });
       return;
     }
-    const token = authHeader.slice('Bearer '.length).trim();
-    if (!verifyToken(token)) {
-      res.status(401).json({ error: 'Session expired or invalid. Sign in with Username & Password again.' });
+    if (!isPinConfigured()) {
+      res.status(401).json({ error: 'Connect by scanning the QR code on the Shop PC or set Username & Password first.' });
       return;
     }
-    next();
+    res.status(401).json({ error: 'Missing authorization token.' });
   }
 
   // Public status endpoint — exposes ZERO customer/bill PII or credentials
@@ -701,6 +701,67 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
       ok: true,
       token: session.token,
       expiresAt: session.expiresAt,
+    });
+  });
+
+  // One-time short-lived QR code pairing (5-min expiry, zero password in QR)
+  const PAIR_TTL_MS = 5 * 60 * 1000;
+  const pairingCodes = new Map<string, { createdAt: number; expiresAt: number; used: boolean }>();
+
+  router.post('/pair/create', (req: Request, res: Response) => {
+    const remote = req.socket.remoteAddress || '';
+    const isLocal =
+      remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+    const authHeader = req.headers.authorization || '';
+    const hasValidToken =
+      authHeader.startsWith('Bearer ') && verifyToken(authHeader.slice(7).trim());
+    if (!isLocal && !hasValidToken) {
+      res.status(401).json({ error: 'Open this QR generator on the Shop PC or sign in first.' });
+      return;
+    }
+    const now = Date.now();
+    for (const [k, v] of pairingCodes.entries()) {
+      if (v.expiresAt <= now || v.used) pairingCodes.delete(k);
+    }
+    const code = crypto.randomBytes(16).toString('hex');
+    const expiresAt = now + PAIR_TTL_MS;
+    pairingCodes.set(code, { createdAt: now, expiresAt, used: false });
+    const lanUrls = getLanUrls(options.port ?? 3000);
+    const preferredBase = lanUrls[0] || `http://127.0.0.1:${options.port ?? 3000}`;
+    res.json({
+      ok: true,
+      code,
+      expiresAt,
+      lanUrls,
+      pairUrl: `${preferredBase}/?kirana_pair=${code}`,
+    });
+  });
+
+  router.post('/pair/exchange', (req: Request, res: Response) => {
+    const ipKey = req.ip || req.socket.remoteAddress || 'local';
+    if (!checkRateLimit(ipKey)) {
+      res.status(429).json({ error: 'Too many pairing attempts. Wait 5 minutes and try again.' });
+      return;
+    }
+    const code = isRecord(req.body) && typeof req.body.code === 'string' ? req.body.code.trim() : '';
+    const entry = code ? pairingCodes.get(code) : undefined;
+    if (!entry || entry.used || entry.expiresAt <= Date.now()) {
+      recordFailedAttempt(ipKey);
+      res.status(401).json({
+        error: 'QR pairing code is invalid or expired. Generate a new QR code on the Shop PC.',
+      });
+      return;
+    }
+    entry.used = true;
+    pairingCodes.delete(code);
+    clearFailedAttempts(ipKey);
+    const session = issueToken();
+    const existing = readDiskPayload();
+    res.json({
+      ok: true,
+      token: session.token,
+      expiresAt: session.expiresAt,
+      stats: getStats(existing),
     });
   });
 

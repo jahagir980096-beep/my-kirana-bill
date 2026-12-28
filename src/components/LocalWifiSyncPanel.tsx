@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   Copy,
   Eye,
@@ -7,25 +8,31 @@ import {
   HardDrive,
   Lock,
   LogOut,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
   checkLocalSyncServer,
   connectAndVerifySyncServer,
+  createSyncPairingQr,
+  exchangeSyncPairingCode,
   getLastLocalSyncAt,
   getSavedSyncServerUrl,
   isLocalSyncConnected,
   loginShopSyncAccount,
   logoutLocalSync,
+  parsePairingPayload,
   setupShopSyncAccount,
   subscribeLocalSyncState,
   syncNowWithLocalServer,
   upgradeShopSyncCredentials,
   type LocalSyncServerInfo,
 } from '../db/localServerSync';
+import { generateQrSvg } from '../utils/qrCodeGenerator';
 import { useI18n } from '../i18n/I18nContext';
 import { tr } from './uiHelpers';
 
@@ -54,6 +61,27 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
     text: string;
   } | null>(null);
 
+  // QR Pairing state (PC display + Mobile scanner)
+  const [pairCode, setPairCode] = useState<string | null>(null);
+  const [pairExpiresAt, setPairExpiresAt] = useState<number>(0);
+  const [pairLanUrl, setPairLanUrl] = useState<string>('');
+  const [pairNow, setPairNow] = useState<number>(() => Date.now());
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairInput, setPairInput] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerError, setScannerError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const autoPairedRef = useRef(false);
+
+  const stopQrScanner = useCallback(() => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    setScannerOpen(false);
+  }, []);
+
   const refreshServerInfo = useCallback(async (customUrl?: string) => {
     setChecking(true);
     try {
@@ -64,6 +92,150 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
     }
   }, []);
 
+  const handleExchangePairString = useCallback(
+    async (raw: string) => {
+      const parsed = parsePairingPayload(raw);
+      if (!parsed) {
+        setStatusMsg({
+          type: 'error',
+          text: tr(
+            language,
+            'Invalid QR pairing link or code. Please scan the QR code from the Shop PC again.',
+            'अमान्य QR कोड वा लिंक। कृपया पसल PC को QR कोड फेरि स्क्यान गर्नुहोस्।',
+          ),
+        });
+        return;
+      }
+      stopQrScanner();
+      setSubmitting(true);
+      setStatusMsg(null);
+      try {
+        const res = await exchangeSyncPairingCode(parsed.code, parsed.serverUrl || undefined);
+        if (!res.ok) {
+          setStatusMsg({
+            type: 'error',
+            text: res.error || tr(language, 'QR pairing failed.', 'QR जोड्न सकिएन।'),
+          });
+        } else {
+          if (parsed.serverUrl) setServerUrlInput(parsed.serverUrl);
+          setPairInput('');
+          await onDataSynced();
+          await refreshServerInfo(parsed.serverUrl || undefined);
+          setStatusMsg({
+            type: 'success',
+            text: tr(
+              language,
+              `Connected via QR! Synced ${res.stats?.billsCount ?? 0} bills & ${res.stats?.itemsCount ?? 0} items automatically.`,
+              `QR बाट सिधै जोडियो! ${res.stats?.billsCount ?? 0} बिल र ${res.stats?.itemsCount ?? 0} सामान अटो सिङ्क भयो।`,
+            ),
+          });
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [language, onDataSynced, refreshServerInfo, stopQrScanner],
+  );
+
+  const handleGeneratePairingQr = async () => {
+    setPairBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await createSyncPairingQr();
+      if (!res.ok || !res.code) {
+        setStatusMsg({
+          type: 'error',
+          text: res.error || tr(language, 'Could not generate pairing QR.', 'QR कोड बनाउन सकिएन।'),
+        });
+        return;
+      }
+      setPairCode(res.code);
+      setPairExpiresAt(res.expiresAt || Date.now() + 5 * 60 * 1000);
+      setPairNow(Date.now());
+      const firstLan = res.lanUrls?.[0] || serverInfo?.lanUrls?.[0] || window.location.origin;
+      setPairLanUrl((prev) => prev || firstLan);
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const handleStartQrScanner = async () => {
+    setScannerError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setScannerError(
+        tr(
+          language,
+          'Camera is not available here. You can scan the QR with your normal phone Camera app or paste the pairing link below.',
+          'यहाँ क्यामेरा उपलब्ध छैन। मोबाइलको सामान्य Camera एपबाट QR स्क्यान गर्नुहोस् वा तल लिंक पेस्ट गर्नुहोस्।',
+        ),
+      );
+      return;
+    }
+    setScannerOpen(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      const BarcodeDetectorCtor = (
+        window as unknown as {
+          BarcodeDetector?: new (opts?: { formats?: string[] }) => {
+            detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+          };
+        }
+      ).BarcodeDetector;
+      if (!BarcodeDetectorCtor) {
+        setScannerError(
+          tr(
+            language,
+            'Live QR scanning is not supported in this browser. Please scan using your phone Camera app (it opens & connects automatically!) or paste the link below.',
+            'यस ब्राउजरमा लाइभ QR स्क्यान चल्दैन। मोबाइलको सामान्य Camera एपबाट QR स्क्यान गर्नुहोस् (सिधै अटो कनेक्ट हुन्छ!) वा तल लिंक पेस्ट गर्नुहोस्।',
+          ),
+        );
+        return;
+      }
+      const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
+      const scanLoop = async () => {
+        if (!streamRef.current || !videoRef.current) return;
+        try {
+          const results = await detector.detect(videoRef.current);
+          const rawVal = results.find((r) => r.rawValue)?.rawValue;
+          if (rawVal) {
+            void handleExchangePairString(rawVal);
+            return;
+          }
+        } catch {
+          // keep scanning
+        }
+        window.setTimeout(() => void scanLoop(), 350);
+      };
+      void scanLoop();
+    } catch {
+      stopQrScanner();
+      setScannerError(
+        tr(
+          language,
+          'Camera permission denied. Use your phone Camera app to scan the QR or paste the link below.',
+          'क्यामेरा अनुमति मिलेन। मोबाइलको सामान्य Camera एपबाट QR स्क्यान गर्नुहोस् वा तल लिंक पेस्ट गर्नुहोस्।',
+        ),
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (!pairCode || !pairExpiresAt) return;
+    const id = window.setInterval(() => setPairNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [pairCode, pairExpiresAt]);
+
+  useEffect(() => {
+    return () => stopQrScanner();
+  }, [stopQrScanner]);
+
   useEffect(() => {
     void refreshServerInfo();
     const unsub = subscribeLocalSyncState(() => {
@@ -72,6 +244,20 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
     });
     return unsub;
   }, [refreshServerInfo]);
+
+  // Auto-pair when opened via QR URL: http://192.168.x.x:3000/?kirana_pair=<code>
+  useEffect(() => {
+    if (autoPairedRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('kirana_pair')?.trim();
+    if (!code) return;
+    autoPairedRef.current = true;
+    params.delete('kirana_pair');
+    const cleanQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+    void handleExchangePairString(`${window.location.origin}/?kirana_pair=${code}`);
+  }, [handleExchangePairString]);
 
   const handleSaveServerUrl = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -456,6 +642,192 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
           {statusMsg.text}
         </div>
       )}
+
+      {/* QR Code Quick Connect (PC generates QR, Mobile scans & auto-connects — no IP/username typing needed!) */}
+      <div
+        data-testid="qr-pairing-section"
+        className="p-4 rounded-xl bg-green-50 border-2 border-green-300 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-extrabold text-green-950">
+            <QrCode className="w-5 h-5 text-green-700 shrink-0" />
+            <span>
+              {tr(
+                language,
+                'Instant QR Code Connect (No IP / Username Needed!)',
+                'QR कोड स्क्यान गरी जोड्नुहोस् (IP र युजरनेम टाइप गर्नु पर्दैन!)',
+              )}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {serverInfo?.available && (
+              <button
+                type="button"
+                onClick={() => void handleGeneratePairingQr()}
+                disabled={pairBusy}
+                data-testid="generate-pair-qr-btn"
+                className="min-h-[38px] px-3.5 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <QrCode className="w-4 h-4" />
+                {pairCode
+                  ? tr(language, 'Refresh QR', 'नयाँ QR बनाउनुहोस्')
+                  : tr(language, 'Show QR for Mobile', 'मोबाइल जोड्न QR देखाउनुहोस्')}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void (scannerOpen ? stopQrScanner() : handleStartQrScanner())}
+              data-testid="scan-pair-qr-btn"
+              className="min-h-[38px] px-3.5 rounded-xl border-2 border-green-700 bg-white hover:bg-green-100 text-green-900 font-bold text-xs inline-flex items-center gap-1.5"
+            >
+              {scannerOpen ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+              {scannerOpen
+                ? tr(language, 'Close Camera', 'क्यामेरा बन्द')
+                : tr(language, 'Scan QR to Connect', 'QR स्क्यान गरी जोड्नुहोस्')}
+            </button>
+          </div>
+        </div>
+
+        {/* PC Side: Live QR Code Display */}
+        {pairCode && (() => {
+          const remainingSec = Math.max(0, Math.floor((pairExpiresAt - pairNow) / 1000));
+          const expired = remainingSec <= 0;
+          const base = pairLanUrl || serverInfo?.lanUrls?.[0] || window.location.origin;
+          const fullPairUrl = `${base}/?kirana_pair=${pairCode}`;
+          const svgMarkup = expired ? '' : generateQrSvg(fullPairUrl, { quietZone: 3 });
+          const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+          const ss = String(remainingSec % 60).padStart(2, '0');
+
+          return (
+            <div className="bg-white rounded-xl border border-green-200 p-4 flex flex-col sm:flex-row items-center gap-4">
+              {expired ? (
+                <div className="w-44 h-44 rounded-xl bg-slate-100 border border-slate-300 flex flex-col items-center justify-center p-3 text-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-slate-700">
+                    {tr(language, 'QR Code Expired', 'QR कोडको म्याद सकियो')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleGeneratePairingQr()}
+                    className="px-3 py-1.5 rounded-lg bg-green-700 text-white text-xs font-bold"
+                  >
+                    {tr(language, 'Generate New QR', 'नयाँ QR बनाउनुहोस्')}
+                  </button>
+                </div>
+              ) : (
+                <div
+                  data-testid="pair-qr-svg"
+                  className="w-44 h-44 rounded-xl bg-white border-2 border-slate-900 p-2 shrink-0 [&>svg]:w-full [&>svg]:h-full"
+                  dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                />
+              )}
+
+              <div className="space-y-2 text-xs text-slate-700 flex-1 w-full">
+                <p className="font-bold text-slate-900 text-sm">
+                  {tr(
+                    language,
+                    'Scan this QR with your Mobile Camera (same Wi-Fi):',
+                    'मोबाइलको Camera वा QR स्क्यानरबाट यो QR स्क्यान गर्नुहोस् (एउटै Wi-Fi मा):',
+                  )}
+                </p>
+                <p className="text-slate-600">
+                  {tr(
+                    language,
+                    'One-time secure code — no password is stored inside the QR. Opens & connects automatically!',
+                    'एक पटक मात्र चल्ने सुरक्षित कोड — QR मा पासवर्ड हुँदैन। स्क्यान गर्नासाथ सिधै जोडिन्छ!',
+                  )}
+                </p>
+                {serverInfo?.lanUrls && serverInfo.lanUrls.length > 1 && (
+                  <select
+                    value={base}
+                    onChange={(e) => setPairLanUrl(e.target.value)}
+                    className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 font-mono text-xs font-bold"
+                  >
+                    {serverInfo.lanUrls.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-green-100 text-green-900 font-mono font-bold">
+                    {tr(language, `Expires in ${mm}:${ss}`, `म्याद: ${mm}:${ss}`)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUrl(fullPairUrl)}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold inline-flex items-center gap-1"
+                  >
+                    {copiedUrl === fullPairUrl ? (
+                      <Check className="w-3.5 h-3.5 text-green-700" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {tr(language, 'Copy Link', 'लिंक कपी')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Mobile Side: Camera Scanner Preview */}
+        {scannerOpen && (
+          <div className="bg-slate-900 rounded-xl p-2 space-y-2">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className="w-full max-h-64 rounded-lg object-cover bg-black"
+            />
+            <p className="text-[11px] text-green-200 text-center font-semibold">
+              {tr(
+                language,
+                'Point your camera at the QR code on the Shop PC screen...',
+                'पसल PC स्क्रिनको QR कोडमा क्यामेरा देखाउनुहोस्...',
+              )}
+            </p>
+          </div>
+        )}
+
+        {scannerError && (
+          <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 font-semibold">
+            {scannerError}
+          </div>
+        )}
+
+        {/* Paste pairing link / code fallback */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleExchangePairString(pairInput);
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <input
+            type="text"
+            value={pairInput}
+            onChange={(e) => setPairInput(e.target.value)}
+            data-testid="pair-link-input"
+            placeholder={tr(
+              language,
+              'Or paste QR pairing link here (http://192.168.x.x:3000/?kirana_pair=...)',
+              'वा QR लिंक यहाँ पेस्ट गर्नुहोस् (http://192.168.x.x:3000/?kirana_pair=...)',
+            )}
+            className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-green-300 bg-white text-xs font-mono"
+          />
+          <button
+            type="submit"
+            disabled={!pairInput.trim() || submitting}
+            data-testid="pair-connect-btn"
+            className="min-h-[38px] px-4 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white font-bold text-xs"
+          >
+            {tr(language, 'Connect', 'जोड्नुहोस्')}
+          </button>
+        </form>
+      </div>
 
       {/* Shop Wi-Fi Direct URLs for mobile / second PC */}
       {serverInfo?.available && serverInfo.lanUrls.length > 0 && (
