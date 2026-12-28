@@ -1,4 +1,4 @@
-# MY KIRANA BILL — Offline-First Nepal Grocery Shop Billing POS (v1.0.7)
+# MY KIRANA BILL — Offline-First Nepal Grocery Shop Billing POS (v1.0.8)
 
 **MY KIRANA BILL** is a fast, simple, 100% offline-first Point-of-Sale (POS) billing app built specifically for Nepal–India border grocery (*Kirana*) shops. Available as a **Windows Desktop App (`.exe`)**, **Android Mobile App (`.apk`)**, and **Installable Web App (PWA)**, it supports **English and Nepali (नेपाली)** bilingual billing, **Smart Weight & Quantity Calculation** (Gram/KG, ML/Liter, Piece, Packet) with exact NPR/INR math, **58mm / 80mm / A4 receipt printing** (including Devanagari Unicode raster printing on Android Bluetooth printers), **Direct WhatsApp Billing**, **Customer Credit / Udhar Khata**, and **Username + Password Secured Local Wi-Fi Sync**.
 
@@ -13,7 +13,7 @@
 
 ---
 
-## Features (v1.0.7)
+## Features (v1.0.8)
 
 - **Clean Billing Dashboard:** `New Bill`, `Today's Total Sales (आजको कुल बिक्री)`, `Today's Total Bills`, `Today's Cash Sales`, `Bill History`, `Manage Items`, `Credit / Udhar Khata`, and `Printer Settings`.
 - **In-Place Bill Edit:** Edit any saved bill from `Bill History` or the receipt viewer while keeping the original Bill No., date, and sequence intact.

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.7 — leave blank to use package.json version)'
+        description: 'Release version (e.g. 1.0.8 — leave blank to use package.json version)'
         required: false
         default: ''
 
@@ -190,11 +190,12 @@ jobs:
           - **Offline Software Update (\`.zip\`)**: \`My-Kirana-Bill-Update-${VER}.zip\` — SHA-256 verified update package for Settings → Offline App Update.
 
           ### What's New in ${TAG}
+          - **Offline Nepal Address Selector**: Pick Province → District → Municipality/Gaunpalika → Ward (all 7 Provinces, 77 Districts, 753 Local Levels, and 6,743 Wards) with bilingual English + Nepali auto-fill inside Shop Settings.
+          - **Bhantabari Transliteration Fix**: Typing \`Bhantabari\`, \`Bhanta Bari\`, or \`Bhantabari, Sunsari\` now converts accurately to \`भान्टाबारी\` / \`भान्टाबारी, सुनसरी\`.
+          - **Windows Exit Dialog in Pure Nepali**: Replaced stray Hindi text with proper Nepali and fixed the \`Yes, Backup & Close\` button ampersand on Windows.
           - **Buyer Shop / Customer PAN/VAT**: Always visible directly on New Bill and printed separately from fixed Seller PAN on 58mm, 80mm, A4, ESC/POS, PDF/PNG, WhatsApp, and Bill History.
-          - **A4 Shop Proprietor Name**: Top-right header now shows Shop Proprietor Name (no duplicate Seller PAN or Currency label).
-          - **Wholesale (Box) vs Retail (Piece)**: Set Box price, pieces/box, retail loose price, and optional internal cost price with live profit breakdown and 1-tap switching during billing.
-          - **Mobile Keyboard Fix**: Live visualViewport modal sizing prevents zoom, clipping, and cut-off inputs on iPhone/Android.
-          - **Real-Screen How-to-Use Video**: 1080×1920 HD tutorial guide inside Settings → About Software.
+          - **A4 Shop Proprietor Name**: Top-right header shows Shop Proprietor Name (no duplicate Seller PAN or Currency label).
+          - **Wholesale (Box) vs Retail (Piece)** + **Mobile Keyboard Fix** + **Real-Screen How-to-Use HD Video**.
 
           *(All existing bills, customers, items, and shop settings are preserved safely during updates.)*
           EOF
