@@ -65,6 +65,7 @@ export interface Bill {
   billNumber: string;
   billSequence: number;
   createdAt: number;
+  updatedAt?: number;
   dateKey: string;
   items: BillLineItem[];
   subtotal: number;

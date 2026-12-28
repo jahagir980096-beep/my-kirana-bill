@@ -170,6 +170,9 @@ function validateBill(raw: unknown, index: number): Bill {
     billNumber: raw.billNumber.trim(),
     billSequence: Math.floor(raw.billSequence),
     createdAt: raw.createdAt,
+    ...(typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+      ? { updatedAt: raw.updatedAt }
+      : {}),
     dateKey: raw.dateKey,
     items: raw.items.map((line, lineIndex) => validateLineItem(line, index, lineIndex)),
     subtotal: roundCurrency(raw.subtotal),
@@ -474,9 +477,9 @@ export async function restoreBackupJson(
   }
   const itemsRestored = backup.items.length;
 
-  // 3. Merge bills — NEVER delete or overwrite existing bills
+  // 3. Merge bills — NEVER delete existing bills; keep newer edited version by updatedAt
   const existingBills = await billsStore.getAll();
-  const existingIds = new Set<string>(existingBills.map((b) => b.id));
+  const existingById = new Map<string, Bill>(existingBills.map((b) => [b.id, b]));
   const existingNumbers = new Set<string>(existingBills.map((b) => b.billNumber));
   const billsPreserved = existingBills.length;
 
@@ -492,9 +495,18 @@ export async function restoreBackupJson(
   let billsRestored = 0;
   for (const bill of backup.bills) {
     maxSequence = Math.max(maxSequence, bill.billSequence);
-    if (!existingIds.has(bill.id) && !existingNumbers.has(bill.billNumber)) {
+    const prev = existingById.get(bill.id);
+    if (prev) {
+      if ((bill.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
+        await billsStore.put(bill);
+        existingById.set(bill.id, bill);
+        billsRestored += 1;
+      }
+      continue;
+    }
+    if (!existingNumbers.has(bill.billNumber)) {
       await billsStore.put(bill);
-      existingIds.add(bill.id);
+      existingById.set(bill.id, bill);
       existingNumbers.add(bill.billNumber);
       billsRestored += 1;
     }

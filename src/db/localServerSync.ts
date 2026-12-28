@@ -14,6 +14,9 @@ export interface LocalSyncServerInfo {
   available: boolean;
   mode?: string;
   pinConfigured: boolean;
+  authConfigured?: boolean;
+  usernameRequired?: boolean;
+  legacyPinOnly?: boolean;
   envPinActive: boolean;
   dbExists: boolean;
   port?: number;
@@ -214,6 +217,9 @@ export async function checkLocalSyncServer(
       available: true,
       mode: typeof data.mode === 'string' ? data.mode : 'local-disk-lan',
       pinConfigured: Boolean(data.pinConfigured),
+      authConfigured: Boolean(data.authConfigured ?? data.pinConfigured),
+      usernameRequired: Boolean(data.usernameRequired),
+      legacyPinOnly: Boolean(data.legacyPinOnly),
       envPinActive: Boolean(data.envPinActive),
       dbExists: Boolean(data.dbExists),
       port: typeof data.port === 'number' ? data.port : undefined,
@@ -274,18 +280,147 @@ export async function connectAndVerifySyncServer(rawInput: string): Promise<{
   return { ok: failedInfo.available, savedUrl: fallbackUrl, info: failedInfo };
 }
 
-export async function setupShopSyncPin(
-  pin: string,
+export async function setupShopSyncAccount(
+  username: string,
+  password: string,
   overrideBaseUrl?: string,
 ): Promise<LocalSyncResult> {
-  const cleanPin = pin.trim();
-  if (cleanPin.length < 4 || cleanPin.length > 20) {
+  const cleanUser = username.trim();
+  const cleanPass = password.trim();
+  if (cleanUser.length < 2 || cleanUser.length > 40) {
     return {
       ok: false,
       billsRestored: 0,
       itemsRestored: 0,
       billsPreserved: 0,
-      error: 'PIN must be 4 to 20 characters.',
+      error: 'Username must be 2 to 40 characters.',
+    };
+  }
+  if (cleanPass.length < 4 || cleanPass.length > 64) {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: 'Password must be 4 to 64 characters.',
+    };
+  }
+
+  const res = await fetch(await resolveApiUrl('/setup-account', overrideBaseUrl), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: cleanUser, password: cleanPass }),
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok || typeof data.token !== 'string') {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: typeof data.error === 'string' ? data.error : 'Could not set Username & Password.',
+    };
+  }
+
+  memorySessionToken = data.token;
+  memoryTokenExpiresAt =
+    typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 24 * 60 * 60 * 1000;
+  notifyListeners();
+  return syncNowWithLocalServer(overrideBaseUrl);
+}
+
+export async function loginShopSyncAccount(
+  username: string,
+  password: string,
+  overrideBaseUrl?: string,
+): Promise<LocalSyncResult> {
+  const cleanUser = username.trim();
+  const cleanPass = password.trim();
+  if (!cleanPass) {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: 'Please enter your Password.',
+    };
+  }
+
+  const res = await fetch(await resolveApiUrl('/login', overrideBaseUrl), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: cleanUser, password: cleanPass }),
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok || typeof data.token !== 'string') {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: typeof data.error === 'string' ? data.error : 'Incorrect username or password.',
+    };
+  }
+
+  memorySessionToken = data.token;
+  memoryTokenExpiresAt =
+    typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 24 * 60 * 60 * 1000;
+  notifyListeners();
+  return syncNowWithLocalServer(overrideBaseUrl);
+}
+
+export async function upgradeShopSyncCredentials(
+  username: string,
+  password: string,
+  overrideBaseUrl?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isLocalSyncConnected() || !memorySessionToken) {
+    return { ok: false, error: 'Sign in first before updating credentials.' };
+  }
+  const cleanUser = username.trim();
+  const cleanPass = password.trim();
+  if (cleanUser.length < 2 || cleanUser.length > 40) {
+    return { ok: false, error: 'Username must be 2 to 40 characters.' };
+  }
+  if (cleanPass.length < 4 || cleanPass.length > 64) {
+    return { ok: false, error: 'Password must be 4 to 64 characters.' };
+  }
+
+  const res = await fetch(await resolveApiUrl('/upgrade-credentials', overrideBaseUrl), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${memorySessionToken}`,
+    },
+    body: JSON.stringify({ username: cleanUser, password: cleanPass }),
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok || typeof data.token !== 'string') {
+    return {
+      ok: false,
+      error: typeof data.error === 'string' ? data.error : 'Could not update login credentials.',
+    };
+  }
+
+  memorySessionToken = data.token;
+  memoryTokenExpiresAt =
+    typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 24 * 60 * 60 * 1000;
+  notifyListeners();
+  return { ok: true };
+}
+
+export async function setupShopSyncPin(
+  pin: string,
+  overrideBaseUrl?: string,
+): Promise<LocalSyncResult> {
+  const cleanPin = pin.trim();
+  if (cleanPin.length < 4 || cleanPin.length > 64) {
+    return {
+      ok: false,
+      billsRestored: 0,
+      itemsRestored: 0,
+      billsPreserved: 0,
+      error: 'Password / PIN must be 4 to 64 characters.',
     };
   }
 
@@ -316,38 +451,7 @@ export async function loginShopSyncPin(
   pin: string,
   overrideBaseUrl?: string,
 ): Promise<LocalSyncResult> {
-  const cleanPin = pin.trim();
-  if (!cleanPin) {
-    return {
-      ok: false,
-      billsRestored: 0,
-      itemsRestored: 0,
-      billsPreserved: 0,
-      error: 'Please enter your Shop Sync PIN.',
-    };
-  }
-
-  const res = await fetch(await resolveApiUrl('/login', overrideBaseUrl), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin: cleanPin }),
-  });
-  const data = await parseJsonSafe(res);
-  if (!res.ok || typeof data.token !== 'string') {
-    return {
-      ok: false,
-      billsRestored: 0,
-      itemsRestored: 0,
-      billsPreserved: 0,
-      error: typeof data.error === 'string' ? data.error : 'Incorrect Shop Sync PIN.',
-    };
-  }
-
-  memorySessionToken = data.token;
-  memoryTokenExpiresAt =
-    typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 24 * 60 * 60 * 1000;
-  notifyListeners();
-  return syncNowWithLocalServer(overrideBaseUrl);
+  return loginShopSyncAccount('', pin, overrideBaseUrl);
 }
 
 /**

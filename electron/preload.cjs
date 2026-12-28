@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('kiranaDesktop', {
   saveBackupFile: (payload) => ipcRenderer.invoke('kirana:saveBackupFile', payload),
   writeAutoBackup: (payload) => ipcRenderer.invoke('kirana:writeAutoBackup', payload),
   readAutoBackup: () => ipcRenderer.invoke('kirana:readAutoBackup'),
+  pullHostSyncData: () => ipcRenderer.invoke('kirana:pullHostSyncData'),
   onBeforeClose: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('kirana:before-close', handler);

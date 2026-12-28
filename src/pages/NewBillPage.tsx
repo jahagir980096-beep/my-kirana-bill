@@ -42,7 +42,7 @@ import {
   loadExchangeSettings,
 } from '../utils/currencyExchange';
 import { transliterateToNepali } from '../utils/transliterate';
-import { createBill, saveCustomer, saveItem } from '../db/database';
+import { createBill, saveCustomer, saveItem, updateBill } from '../db/database';
 import { printBill } from '../printer/printerService';
 import { SmartWeightModal } from '../components/SmartWeightModal';
 import {
@@ -68,6 +68,10 @@ interface NewBillPageProps {
   customerPayments?: CustomerPayment[];
   initialCustomerId?: string | null;
   onInitialCustomerConsumed?: () => void;
+  editingBill?: Bill | null;
+  onCancelEdit?: () => void;
+  onBillUpdated?: (bill: Bill) => Promise<void> | void;
+  onEditBill?: (bill: Bill) => void;
   onCustomerAdded?: () => Promise<void> | void;
   onItemsChanged?: () => Promise<void> | void;
   onBillCreated: (bill: Bill) => Promise<void> | void;
@@ -82,6 +86,10 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
   customerPayments = [],
   initialCustomerId = null,
   onInitialCustomerConsumed,
+  editingBill = null,
+  onCancelEdit,
+  onBillUpdated,
+  onEditBill,
   onCustomerAdded,
   onItemsChanged,
   onBillCreated,
@@ -122,8 +130,74 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerPanVat, setCustomerPanVat] = useState('');
 
+  useEffect(() => {
+    if (!editingBill) return;
+    setCart(editingBill.items.map((line) => ({ ...line })));
+    const nextDiscType = editingBill.discountType ?? 'amount';
+    setDiscountType(nextDiscType);
+    const nextDiscVal =
+      editingBill.discountValue !== undefined
+        ? editingBill.discountValue
+        : editingBill.discount;
+    setDiscountInput(nextDiscVal > 0 ? String(nextDiscVal) : '');
+    setVatEnabled(Boolean(editingBill.vatEnabled));
+    setPaymentMethod(editingBill.paymentMethod);
+
+    if (editingBill.paymentMethod === 'CREDIT') {
+      setCreditPaidInput(
+        typeof editingBill.paidAmount === 'number' && editingBill.paidAmount > 0
+          ? String(editingBill.paidAmount)
+          : '',
+      );
+      setCashReceivedInput('');
+      setCashReceivedCurrency('NPR');
+    } else if (
+      editingBill.paymentMethod === 'CASH' &&
+      typeof editingBill.cashReceived === 'number' &&
+      editingBill.cashReceived > 0
+    ) {
+      if (editingBill.receivedCurrency === 'INR' && editingBill.receivedInrAmount) {
+        setCashReceivedCurrency('INR');
+        setCashReceivedInput(String(editingBill.receivedInrAmount));
+      } else {
+        setCashReceivedCurrency('NPR');
+        setCashReceivedInput(String(editingBill.cashReceived));
+      }
+      setCreditPaidInput('');
+    } else {
+      setCashReceivedInput('');
+      setCashReceivedCurrency('NPR');
+      setCreditPaidInput('');
+    }
+
+    setSelectedCustomerId(editingBill.customerId ?? '');
+    setCustomerName(editingBill.customerName ?? '');
+    const rawPhone = (editingBill.customerPhone ?? '').trim();
+    if (rawPhone.startsWith('+91')) {
+      setCustomerCountryCode('+91');
+      setCustomerPhone(rawPhone.slice(3).trim());
+    } else if (rawPhone.startsWith('+977')) {
+      setCustomerCountryCode('+977');
+      setCustomerPhone(rawPhone.slice(4).trim());
+    } else {
+      setCustomerCountryCode('+977');
+      setCustomerPhone(rawPhone);
+    }
+    setCustomerPanVat(editingBill.customerPanVat ?? '');
+    setShowCustomerFields(
+      Boolean(
+        editingBill.customerName ||
+          editingBill.customerPhone ||
+          editingBill.customerPanVat,
+      ),
+    );
+    setCompletedBill(null);
+    setAutoPrintFeedback(null);
+    setSaveError(null);
+  }, [editingBill]);
+
   React.useEffect(() => {
-    if (initialCustomerId) {
+    if (initialCustomerId && !editingBill) {
       const found = customers.find((c) => c.id === initialCustomerId);
       setSelectedCustomerId(initialCustomerId);
       setPaymentMethod('CREDIT');
@@ -138,7 +212,7 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
       }
       onInitialCustomerConsumed?.();
     }
-  }, [initialCustomerId, customers, onInitialCustomerConsumed]);
+  }, [initialCustomerId, customers, onInitialCustomerConsumed, editingBill]);
 
   // Keep live exchange rate & Batta synced whenever updated in the F9 modal
   useEffect(() => {
@@ -404,7 +478,7 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
           ? Math.max(0, effectiveCashReceivedNpr - totals.total)
           : undefined;
 
-      const bill = await createBill({
+      const billInput = {
         items: cart,
         discount: totals.discount,
         discountType,
@@ -424,9 +498,17 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
         customerPhone: formattedCustomerPhone,
         customerPanVat: customerPanVat.trim() || undefined,
         language,
-      });
+      };
 
-      await onBillCreated(bill);
+      const bill = editingBill
+        ? await updateBill(editingBill.id, billInput)
+        : await createBill(billInput);
+
+      if (editingBill) {
+        await onBillUpdated?.(bill);
+      } else {
+        await onBillCreated(bill);
+      }
       setCompletedBill(bill);
 
       if (options?.sendWhatsApp) {
@@ -469,13 +551,44 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
 
   return (
     <main className="w-full max-w-5xl lg:max-w-none mx-auto px-3 sm:px-4 py-3 lg:py-2 pb-8 lg:pb-2 lg:flex-1 lg:min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
+      {editingBill && (
+        <div
+          data-testid="editing-bill-banner"
+          className="mb-2.5 px-3.5 py-2 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 flex flex-wrap items-center justify-between gap-2 shrink-0"
+        >
+          <div className="text-xs sm:text-sm font-extrabold">
+            {tr(
+              language,
+              `Editing Bill #${editingBill.billNumber} — Original bill number & date stay unchanged`,
+              `बिल #${editingBill.billNumber} एडिट हुँदैछ — पुरानो बिल नं र मिति सुरक्षित रहनेछ`,
+            )}
+          </div>
+          {onCancelEdit && (
+            <button
+              type="button"
+              data-testid="cancel-edit-bill-btn"
+              onClick={onCancelEdit}
+              className="px-3 py-1 rounded-lg bg-white border border-amber-400 hover:bg-amber-100 text-xs font-bold text-amber-950"
+            >
+              {tr(language, 'Cancel Edit', 'एडिट रद्द गर्नुहोस्')}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-3 items-start lg:items-stretch lg:flex-1 lg:min-h-0">
         {/* LEFT COLUMN: Header + Search + Scrollable Compact Grocery Items Catalog */}
         <section className="lg:col-span-7 xl:col-span-8 flex flex-col gap-2.5 lg:gap-2 lg:min-h-0 lg:h-full">
           {/* Compact Top Bar: Title + Search + Add Custom Item */}
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
             <h1 className="text-xl sm:text-2xl lg:text-lg font-extrabold text-slate-900 shrink-0 mr-auto lg:mr-1">
-              {tr(language, 'New Bill', 'नयाँ बिल')}
+              {editingBill
+                ? tr(
+                    language,
+                    `Edit #${editingBill.billNumber}`,
+                    `एडिट #${editingBill.billNumber}`,
+                  )
+                : tr(language, 'New Bill', 'नयाँ बिल')}
             </h1>
 
             {/* Search Input (inline on PC, full-width below on mobile) */}
@@ -1378,9 +1491,15 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
                 <span>
                   {saving
                     ? tr(language, 'Saving Bill...', 'बिल सुरक्षित हुँदैछ...')
-                    : settings.printer.autoPrint
-                      ? tr(language, 'Complete & Print Bill', 'बिल सुरक्षित र प्रिन्ट गर्नुहोस्')
-                      : tr(language, 'Save Bill', 'बिल सुरक्षित गर्नुहोस्')}
+                    : editingBill
+                      ? tr(
+                          language,
+                          `Update Bill #${editingBill.billNumber}`,
+                          `बिल #${editingBill.billNumber} अपडेट गर्नुहोस्`,
+                        )
+                      : settings.printer.autoPrint
+                        ? tr(language, 'Complete & Print Bill', 'बिल सुरक्षित र प्रिन्ट गर्नुहोस्')
+                        : tr(language, 'Save Bill', 'बिल सुरक्षित गर्नुहोस्')}
                 </span>
               </button>
 
@@ -1435,8 +1554,26 @@ export const NewBillPage: React.FC<NewBillPageProps> = ({
           settings={settings}
           isNewBillSuccess={true}
           initialPrintFeedback={autoPrintFeedback}
-          onStartNewBill={resetBillForm}
-          onClose={resetBillForm}
+          onEditBill={
+            onEditBill
+              ? (bill) => {
+                  setCompletedBill(null);
+                  onEditBill(bill);
+                }
+              : undefined
+          }
+          onStartNewBill={() => {
+            resetBillForm();
+            if (editingBill) {
+              onCancelEdit?.();
+            }
+          }}
+          onClose={() => {
+            resetBillForm();
+            if (editingBill) {
+              onCancelEdit?.();
+            }
+          }}
         />
       )}
     </main>

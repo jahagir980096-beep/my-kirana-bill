@@ -17,10 +17,11 @@ function collectFiles(dir, baseDir = dir) {
   const results = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, entry.name);
+    const rel = path.relative(baseDir, fullPath).replace(/\\/g, '/');
     if (entry.isDirectory()) {
+      if (rel === 'promo' || rel.startsWith('promo/')) continue;
       results.push(...collectFiles(fullPath, baseDir));
     } else if (entry.isFile()) {
-      const rel = path.relative(baseDir, fullPath).replace(/\\/g, '/');
       results.push({ fullPath, rel });
     }
   }

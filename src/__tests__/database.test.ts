@@ -14,6 +14,7 @@ import {
   resetDatabaseForTests,
   saveItem,
   saveShopSettings,
+  updateBill,
 } from '../db/database';
 import { calculateLineAmount } from '../utils/calculator';
 import { toLocalDateKey } from '../utils/formatters';
@@ -290,5 +291,72 @@ describe('IndexedDB Offline Database', () => {
 
     const loaded = await getShopSettings();
     expect(loaded).toEqual(saved);
+  });
+
+  it('updates an existing bill in-place without changing id, billNumber, billSequence, createdAt, or dateKey', async () => {
+    await initDatabase();
+    const createdAt = new Date(2026, 11, 27, 11, 30, 0).getTime();
+    const created = await createBill({
+      items: [
+        {
+          id: 'line-a',
+          nameEn: 'Rice',
+          nameNe: 'चामल',
+          quantity: 1,
+          quantityUnit: 'KG',
+          rate: 100,
+          rateUnit: 'KG',
+          amount: 100,
+        },
+      ],
+      discount: 0,
+      paymentMethod: 'CASH',
+      cashReceived: 150,
+      changeReturned: 50,
+      language: 'en',
+      createdAt,
+    });
+
+    const edited = await updateBill(created.id, {
+      items: [
+        {
+          id: 'line-a',
+          nameEn: 'Rice',
+          nameNe: 'चामल',
+          quantity: 2,
+          quantityUnit: 'KG',
+          rate: 100,
+          rateUnit: 'KG',
+          amount: 200,
+        },
+      ],
+      discount: 20,
+      discountType: 'amount',
+      discountValue: 20,
+      paymentMethod: 'CREDIT',
+      customerId: 'cust-1',
+      customerName: 'Sita Sharma',
+      paidAmount: 50,
+      language: 'en',
+    });
+
+    expect(edited.id).toBe(created.id);
+    expect(edited.billNumber).toBe(created.billNumber);
+    expect(edited.billSequence).toBe(created.billSequence);
+    expect(edited.createdAt).toBe(created.createdAt);
+    expect(edited.dateKey).toBe(created.dateKey);
+    expect(typeof edited.updatedAt).toBe('number');
+    expect(edited.subtotal).toBe(200);
+    expect(edited.discount).toBe(20);
+    expect(edited.total).toBe(180);
+    expect(edited.paymentMethod).toBe('CREDIT');
+    expect(edited.paidAmount).toBe(50);
+    expect(edited.dueAmount).toBe(130);
+    expect(edited.cashReceived).toBeUndefined();
+
+    const allBills = await getAllBills();
+    expect(allBills).toHaveLength(1);
+    expect(await getLastBillSequence()).toBe(1);
+    expect(allBills[0].total).toBe(180);
   });
 });

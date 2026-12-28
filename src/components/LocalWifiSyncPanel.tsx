@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   HardDrive,
   Lock,
   LogOut,
@@ -16,11 +18,12 @@ import {
   getLastLocalSyncAt,
   getSavedSyncServerUrl,
   isLocalSyncConnected,
-  loginShopSyncPin,
+  loginShopSyncAccount,
   logoutLocalSync,
-  setupShopSyncPin,
+  setupShopSyncAccount,
   subscribeLocalSyncState,
   syncNowWithLocalServer,
+  upgradeShopSyncCredentials,
   type LocalSyncServerInfo,
 } from '../db/localServerSync';
 import { useI18n } from '../i18n/I18nContext';
@@ -38,8 +41,12 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
   const [connected, setConnected] = useState<boolean>(() => isLocalSyncConnected());
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => getLastLocalSyncAt());
 
+  const [usernameInput, setUsernameInput] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [showLoginPass, setShowLoginPass] = useState(false);
+  const [upgradeUser, setUpgradeUser] = useState('');
+  const [upgradePass, setUpgradePass] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{
@@ -140,14 +147,26 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
   const handleSetupPin = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMsg(null);
+    const cleanUser = usernameInput.trim();
     const trimmed = pinInput.trim();
-    if (trimmed.length < 4 || trimmed.length > 20) {
+    if (cleanUser.length < 2 || cleanUser.length > 40) {
       setStatusMsg({
         type: 'error',
         text: tr(
           language,
-          'Please choose a Shop Sync PIN (4 to 20 digits/letters).',
-          'कृपया ४ देखि २० अक्षर/अङ्कको पसल सिङ्क PIN राख्नुहोस्।',
+          'Please enter a Username (2 to 40 characters).',
+          'कृपया २ देखि ४० अक्षरको युजरनेम (Username) राख्नुहोस्।',
+        ),
+      });
+      return;
+    }
+    if (trimmed.length < 4 || trimmed.length > 64) {
+      setStatusMsg({
+        type: 'error',
+        text: tr(
+          language,
+          'Please choose a Password (4 to 64 digits/letters).',
+          'कृपया ४ देखि ६४ अक्षर/अङ्कको पासवर्ड राख्नुहोस्।',
         ),
       });
       return;
@@ -155,20 +174,21 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
     if (trimmed !== confirmPinInput.trim()) {
       setStatusMsg({
         type: 'error',
-        text: tr(language, 'Both PIN fields must match.', 'दुवै PIN मिल्नुपर्छ।'),
+        text: tr(language, 'Both Password fields must match.', 'दुवै पासवर्ड मिल्नुपर्छ।'),
       });
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await setupShopSyncPin(trimmed);
+      const res = await setupShopSyncAccount(cleanUser, trimmed);
       if (!res.ok) {
         setStatusMsg({
           type: 'error',
-          text: res.error || tr(language, 'Could not set PIN.', 'PIN सेट हुन सकेन।'),
+          text: res.error || tr(language, 'Could not set Username & Password.', 'युजरनेम र पासवर्ड सेट हुन सकेन।'),
         });
       } else {
+        setUsernameInput('');
         setPinInput('');
         setConfirmPinInput('');
         await onDataSynced();
@@ -177,8 +197,8 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
           type: 'success',
           text: tr(
             language,
-            'Shop Sync PIN set & direct local disk database synced! Every bill now saves directly to hard disk.',
-            'पसल सिङ्क PIN सेट भयो र लोकल हार्ड डिस्कमा डाटा सुरक्षित भयो! अब हरेक बिल सीधा डिस्कमा सेभ हुनेछ।',
+            'Username & Password set and all shop data synced! Use the same login on mobile or another browser.',
+            'युजरनेम र पासवर्ड सेट भयो र पूरा पसल डाटा सिङ्क भयो! मोबाइल वा अर्को ब्राउजरमा यही लगइन प्रयोग गर्नुहोस्।',
           ),
         });
       }
@@ -192,13 +212,16 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
     setStatusMsg(null);
     setSubmitting(true);
     try {
-      const res = await loginShopSyncPin(pinInput);
+      const res = await loginShopSyncAccount(usernameInput, pinInput);
       if (!res.ok) {
         setStatusMsg({
           type: 'error',
-          text: res.error || tr(language, 'Incorrect PIN.', 'PIN गलत छ।'),
+          text:
+            res.error ||
+            tr(language, 'Incorrect username or password.', 'युजरनेम वा पासवर्ड गलत छ।'),
         });
       } else {
+        setUsernameInput('');
         setPinInput('');
         await onDataSynced();
         await refreshServerInfo();
@@ -206,8 +229,37 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
           type: 'success',
           text: tr(
             language,
-            `Connected & synced directly over Shop Wi-Fi! (${res.billsRestored} new bills received, ${res.billsPreserved} existing kept safe)`,
-            `पसल Wi-Fi बाट सीधा जोडियो र सिङ्क भयो! (${res.billsRestored} नयाँ बिल आयो, ${res.billsPreserved} पुराना बिल सुरक्षित)`,
+            `Connected & synced! (${res.billsRestored} new bills received, ${res.billsPreserved} existing kept safe)`,
+            `जोडियो र पूरा डाटा सिङ्क भयो! (${res.billsRestored} नयाँ बिल आयो, ${res.billsPreserved} पुराना बिल सुरक्षित)`,
+          ),
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUpgradeCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    setSubmitting(true);
+    try {
+      const res = await upgradeShopSyncCredentials(upgradeUser, upgradePass);
+      if (!res.ok) {
+        setStatusMsg({
+          type: 'error',
+          text: res.error || tr(language, 'Could not update credentials.', 'लगइन अपडेट हुन सकेन।'),
+        });
+      } else {
+        setUpgradeUser('');
+        setUpgradePass('');
+        await refreshServerInfo();
+        setStatusMsg({
+          type: 'success',
+          text: tr(
+            language,
+            'Updated to Username & Password login! Your bills remain completely safe.',
+            'अब युजरनेम र पासवर्ड लगइन सक्रिय भयो! तपाईंको सबै बिल सुरक्षित छन्।',
           ),
         });
       }
@@ -344,13 +396,17 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
                       ? serverInfo.pinConfigured
                         ? tr(
                             language,
-                            'Local Disk Server Ready — Enter Shop Sync PIN to Connect',
-                            'लोकल डिस्क सर्भर तयार छ — जोड्न पसल सिङ्क PIN हाल्नुहोस्',
+                            serverInfo.usernameRequired
+                              ? 'Local Disk Server Ready — Sign in with Username & Password'
+                              : 'Local Disk Server Ready — Enter Password / PIN to Connect',
+                            serverInfo.usernameRequired
+                              ? 'लोकल डिस्क सर्भर तयार छ — युजरनेम र पासवर्ड हालेर जोड्नुहोस्'
+                              : 'लोकल डिस्क सर्भर तयार छ — पासवर्ड / PIN हालेर जोड्नुहोस्',
                           )
                         : tr(
                             language,
-                            'Local Disk Server Ready — Set Your Shop Sync PIN Below',
-                            'लोकल डिस्क सर्भर तयार छ — तल आफ्नो पसल सिङ्क PIN सेट गर्नुहोस्',
+                            'Local Disk Server Ready — Set Your Username & Password Below',
+                            'लोकल डिस्क सर्भर तयार छ — तल युजरनेम र पासवर्ड सेट गर्नुहोस्',
                           )
                       : isDesktopOffline
                         ? tr(
@@ -436,7 +492,7 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
         </div>
       )}
 
-      {/* First-run PIN setup OR PIN Unlock OR Connected Controls */}
+      {/* First-run Username & Password setup OR Login OR Connected Controls */}
       {serverInfo?.available && !connected && !serverInfo.pinConfigured && (
         <form
           onSubmit={handleSetupPin}
@@ -448,26 +504,37 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
             <span>
               {tr(
                 language,
-                'Step 1: Set Your Private Shop Sync PIN (One-Time)',
-                'चरण १: आफ्नो निजी पसल सिङ्क PIN सेट गर्नुहोस् (एक पटक मात्र)',
+                'Step 1: Create Shop Sync Username & Password (One-Time)',
+                'चरण १: पसल सिङ्क युजरनेम र पासवर्ड बनाउनुहोस् (एक पटक मात्र)',
               )}
             </span>
           </div>
           <p className="text-xs text-blue-900">
             {tr(
               language,
-              'Protects your shop database on Wi-Fi so only your PC and your phone can sync.',
-              'Wi-Fi मा तपाईंको पसलको डाटा सुरक्षित राख्छ ताकि तपाईंको PC र मोबाइलले मात्र सिङ्क गर्न सकोस्।',
+              'Whenever you open this link on mobile or another browser, enter this Username & Password to auto-load all bills, items, and udharo.',
+              'मोबाइल वा अर्को ब्राउजरमा लिंक खोल्दा यही युजरनेम र पासवर्ड हाल्नेबित्तिकै सबै बिल, सामान र उधारो अटोमेटिक लोड हुन्छ।',
             )}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              value={usernameInput}
+              onChange={(e) => setUsernameInput(e.target.value)}
+              placeholder={tr(language, 'Username (e.g. jahagir)', 'युजरनेम (जस्तै jahagir)')}
+              minLength={2}
+              maxLength={40}
+              required
+              autoComplete="username"
+              className="min-h-[44px] px-3 rounded-xl border-2 border-blue-200 bg-white focus:border-blue-700 focus:outline-none text-sm font-semibold"
+            />
             <input
               type="password"
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
-              placeholder={tr(language, 'New PIN (4-20 chars)', 'नयाँ PIN (४-२० अक्षर/अङ्क)')}
+              placeholder={tr(language, 'Password (4-64 chars)', 'पासवर्ड (४-६४ अक्षर/अङ्क)')}
               minLength={4}
-              maxLength={20}
+              maxLength={64}
               required
               autoComplete="new-password"
               className="min-h-[44px] px-3 rounded-xl border-2 border-blue-200 bg-white focus:border-blue-700 focus:outline-none text-sm font-semibold"
@@ -476,9 +543,9 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
               type="password"
               value={confirmPinInput}
               onChange={(e) => setConfirmPinInput(e.target.value)}
-              placeholder={tr(language, 'Confirm PIN', 'PIN फेरि हाल्नुहोस्')}
+              placeholder={tr(language, 'Confirm Password', 'पासवर्ड फेरि हाल्नुहोस्')}
               minLength={4}
-              maxLength={20}
+              maxLength={64}
               required
               autoComplete="new-password"
               className="min-h-[44px] px-3 rounded-xl border-2 border-blue-200 bg-white focus:border-blue-700 focus:outline-none text-sm font-semibold"
@@ -491,8 +558,8 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
           >
             <ShieldCheck className="w-4 h-4" />
             {submitting
-              ? tr(language, 'Setting PIN & Syncing...', 'PIN सेट र सिङ्क हुँदैछ...')
-              : tr(language, 'Set PIN & Start Direct Sync', 'PIN सेट गरी सीधा सिङ्क सुरु गर्नुहोस्')}
+              ? tr(language, 'Saving & Syncing...', 'सेभ र सिङ्क हुँदैछ...')
+              : tr(language, 'Save Login & Start Direct Sync', 'लगइन सेभ गरी सिङ्क सुरु गर्नुहोस्')}
           </button>
         </form>
       )}
@@ -508,21 +575,57 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
             <span>
               {tr(
                 language,
-                'Unlock Direct Local Disk & Wi-Fi Sync',
-                'लोकल डिस्क र Wi-Fi सिङ्क खोल्नुहोस्',
+                'Login to Load All Shop Data',
+                'सबै पसल डाटा लोड गर्न लगइन गर्नुहोस्',
               )}
             </span>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="password"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              placeholder={tr(language, 'Enter Shop Sync PIN', 'पसल सिङ्क PIN हाल्नुहोस्')}
-              required
-              autoComplete="current-password"
-              className="flex-1 min-h-[44px] px-3 rounded-xl border-2 border-slate-200 bg-white focus:border-green-700 focus:outline-none text-sm font-semibold"
-            />
+          {serverInfo.envPinActive && !serverInfo.usernameRequired && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
+              {tr(
+                language,
+                'This web server is locked by the SHOP_SYNC_PIN environment variable (configured on the server, not in the app). On the Windows PC desktop app you can set your own Username & Password directly inside the app.',
+                'यो वेब सर्भर SHOP_SYNC_PIN वातावरण सेटिङबाट लक छ (एपभित्र होइन, सर्भर सेटिङमा राखिएको)। Windows PC डेस्कटप एपमा तपाईं सीधै आफ्नै युजरनेम र पासवर्ड राख्न सक्नुहुन्छ।',
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {serverInfo.usernameRequired && (
+              <input
+                type="text"
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder={tr(language, 'Username', 'युजरनेम')}
+                required
+                autoComplete="username"
+                className="min-h-[44px] px-3 rounded-xl border-2 border-slate-200 bg-white focus:border-green-700 focus:outline-none text-sm font-semibold"
+              />
+            )}
+            <div className="relative">
+              <input
+                type={showLoginPass ? 'text' : 'password'}
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder={
+                  serverInfo.usernameRequired
+                    ? tr(language, 'Password', 'पासवर्ड')
+                    : serverInfo.envPinActive
+                      ? tr(language, 'Server SHOP_SYNC_PIN', 'सर्भर SHOP_SYNC_PIN')
+                      : tr(language, 'Password / Old PIN', 'पासवर्ड / पुरानो PIN')
+                }
+                required
+                autoComplete="current-password"
+                className="w-full min-h-[44px] pl-3 pr-10 rounded-xl border-2 border-slate-200 bg-white focus:border-green-700 focus:outline-none text-sm font-semibold"
+              />
+              <button
+                type="button"
+                onClick={() => setShowLoginPass((prev) => !prev)}
+                aria-label={showLoginPass ? 'Hide password' : 'Show password'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800"
+              >
+                {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
             <button
               type="submit"
               disabled={submitting}
@@ -531,48 +634,88 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
               <Wifi className="w-4 h-4" />
               {submitting
                 ? tr(language, 'Connecting...', 'जोडिँदैछ...')
-                : tr(language, 'Connect & Sync Now', 'जोड्नुहोस् र सिङ्क गर्नुहोस्')}
+                : tr(language, 'Login & Sync All Data', 'लगइन र सबै डाटा लोड')}
             </button>
           </div>
         </form>
       )}
 
       {connected && (
-        <div className="p-3.5 rounded-xl bg-green-50 border border-green-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-green-900 space-y-0.5">
-            <div className="font-bold">
-              {tr(
-                language,
-                'Direct Hard-Disk Auto-Sync Active (Merge-Only — Never Deletes Bills)',
-                'लोकल हार्ड डिस्क अटो-सिङ्क सक्रिय छ (पुराना बिल कहिल्यै मेटिँदैनन्)',
+        <div className="p-3.5 rounded-xl bg-green-50 border border-green-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-green-900 space-y-0.5">
+              <div className="font-bold">
+                {tr(
+                  language,
+                  'Direct Hard-Disk Auto-Sync Active (Merge-Only — Never Deletes Bills)',
+                  'लोकल हार्ड डिस्क अटो-सिङ्क सक्रिय छ (पुराना बिल कहिल्यै मेटिँदैनन्)',
+                )}
+              </div>
+              {lastSyncedAt && (
+                <div className="text-[11px] text-green-800">
+                  {tr(language, 'Last synced:', 'अन्तिम सिङ्क:')}{' '}
+                  {new Date(lastSyncedAt).toLocaleString()}
+                </div>
               )}
             </div>
-            {lastSyncedAt && (
-              <div className="text-[11px] text-green-800">
-                {tr(language, 'Last synced:', 'अन्तिम सिङ्क:')}{' '}
-                {new Date(lastSyncedAt).toLocaleString()}
-              </div>
-            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSyncNow()}
+                disabled={submitting}
+                className="min-h-[40px] px-4 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${submitting ? 'animate-spin' : ''}`} />
+                {tr(language, 'Sync Now', 'अहिले सिङ्क गर्नुहोस्')}
+              </button>
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                {tr(language, 'Lock', 'लक')}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void handleSyncNow()}
-              disabled={submitting}
-              className="min-h-[40px] px-4 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center gap-1.5"
+
+          {serverInfo?.legacyPinOnly && (
+            <form
+              onSubmit={handleUpgradeCredentials}
+              className="pt-2.5 border-t border-green-200 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${submitting ? 'animate-spin' : ''}`} />
-              {tr(language, 'Sync Now', 'अहिले सिङ्क गर्नुहोस्')}
-            </button>
-            <button
-              type="button"
-              onClick={handleDisconnect}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs inline-flex items-center gap-1.5"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              {tr(language, 'Lock', 'लक')}
-            </button>
-          </div>
+              <span className="text-[11px] font-bold text-green-950 shrink-0">
+                {tr(language, 'Upgrade to Username + Password:', 'युजरनेम + पासवर्डमा बदल्नुहोस्:')}
+              </span>
+              <input
+                type="text"
+                value={upgradeUser}
+                onChange={(e) => setUpgradeUser(e.target.value)}
+                placeholder={tr(language, 'New Username', 'नयाँ युजरनेम')}
+                minLength={2}
+                maxLength={40}
+                required
+                className="min-h-[38px] px-3 rounded-lg border border-green-300 bg-white text-xs font-semibold"
+              />
+              <input
+                type="password"
+                value={upgradePass}
+                onChange={(e) => setUpgradePass(e.target.value)}
+                placeholder={tr(language, 'New Password', 'नयाँ पासवर्ड')}
+                minLength={4}
+                maxLength={64}
+                required
+                className="min-h-[38px] px-3 rounded-lg border border-green-300 bg-white text-xs font-semibold"
+              />
+              <button
+                type="submit"
+                disabled={submitting}
+                className="min-h-[38px] px-3 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shrink-0"
+              >
+                {tr(language, 'Save Login', 'लगइन सेभ')}
+              </button>
+            </form>
+          )}
         </div>
       )}
 

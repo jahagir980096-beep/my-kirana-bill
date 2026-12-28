@@ -20,6 +20,7 @@ const { startEmbeddedLocalSyncServer } = require('./localSyncServer.cjs');
 let mainWindow = null;
 let closeFlushCompleted = false;
 let closeFlushInProgress = false;
+let closeConfirmDialogOpen = false;
 let closeFlushTimer = null;
 let embeddedSyncServer = null;
 
@@ -543,6 +544,7 @@ function createMainWindow() {
   }
   closeFlushCompleted = false;
   closeFlushInProgress = false;
+  closeConfirmDialogOpen = false;
 
   const win = new BrowserWindow({
     width: 1200,
@@ -588,32 +590,64 @@ function createMainWindow() {
     event.preventDefault();
   });
 
-  // Intercept clicking the top-right X button so the renderer can flush an
-  // atomic offline backup to disk before the window closes cleanly.
+  // Intercept clicking the top-right X button: ask user confirmation first,
+  // then flush atomic offline backup to disk with visible feedback before closing.
   win.on('close', (event) => {
     if (closeFlushCompleted || win.isDestroyed()) {
       return;
     }
     event.preventDefault();
 
-    // If renderer crashed or user clicks X a second time while backup is flushing, exit immediately.
+    // Do not stack duplicate confirmation prompts if X is clicked while dialog is open
+    if (closeConfirmDialogOpen) {
+      return;
+    }
+
+    // If renderer crashed or user clicks X again while backup flush is already in progress, exit immediately.
     if (closeFlushInProgress || win.webContents.isCrashed()) {
       finalizeWindowCloseAndQuit(win);
       return;
     }
 
-    closeFlushInProgress = true;
-    try {
-      win.setTitle(`${APP_TITLE} — Saving Backup...`);
-      win.webContents.send('kirana:before-close');
-    } catch {
-      finalizeWindowCloseAndQuit(win);
-      return;
-    }
+    closeConfirmDialogOpen = true;
+    void dialog
+      .showMessageBox(win, {
+        type: 'question',
+        title: APP_TITLE,
+        message: 'Do you want to cancel / close MY KIRANA BILL?\nक्या आप MY KIRANA BILL बंद करना चाहते हैं?',
+        detail:
+          'Click "Yes, Backup & Close" to save a full automatic backup (JSON + ZIP) and exit safely.\nबंद करने से पहले पूरा पसल ब्याकअप (JSON + ZIP) अपने-आप सुरक्षित सेव होगा।',
+        buttons: ['Yes, Backup & Close', 'No, Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        closeConfirmDialogOpen = false;
+        if (win.isDestroyed()) {
+          return;
+        }
+        // User chose "No, Cancel" (or pressed Esc) — keep app open
+        if (response !== 0) {
+          return;
+        }
 
-    closeFlushTimer = setTimeout(() => {
-      finalizeWindowCloseAndQuit(win);
-    }, 4500);
+        closeFlushInProgress = true;
+        try {
+          win.setTitle(`${APP_TITLE} — Saving Backup...`);
+          win.webContents.send('kirana:before-close');
+        } catch {
+          finalizeWindowCloseAndQuit(win);
+          return;
+        }
+
+        closeFlushTimer = setTimeout(() => {
+          finalizeWindowCloseAndQuit(win);
+        }, 4500);
+      })
+      .catch(() => {
+        closeConfirmDialogOpen = false;
+      });
   });
 
   win.on('closed', () => {
@@ -622,6 +656,7 @@ function createMainWindow() {
       closeFlushTimer = null;
     }
     closeFlushInProgress = false;
+    closeConfirmDialogOpen = false;
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -1131,6 +1166,14 @@ ipcMain.handle('kirana:writeAutoBackup', async (_event, payload = {}) => {
     if (jsonString) {
       const jsonPath = path.join(backupDir, 'latest-backup.json');
       atomicWriteFile(jsonPath, Buffer.from(jsonString, 'utf8'));
+      // Keep embedded Shop Wi-Fi Sync server automatically in sync with Desktop bills/items
+      if (embeddedSyncServer?.mergeHostBackupPayload) {
+        try {
+          embeddedSyncServer.mergeHostBackupPayload(jsonString);
+        } catch {
+          // non-fatal mirror failure
+        }
+      }
     }
 
     if (zipBytes && zipBytes.byteLength > 0) {
@@ -1173,6 +1216,29 @@ ipcMain.handle('kirana:readAutoBackup', async () => {
   }
 });
 
+ipcMain.handle('kirana:pullHostSyncData', () => {
+  try {
+    if (!embeddedSyncServer?.readCurrentShopData) {
+      return { ok: true, json: null };
+    }
+    const current = embeddedSyncServer.readCurrentShopData();
+    if (!current?.ok || !current.data) {
+      return { ok: true, json: null };
+    }
+    return {
+      ok: true,
+      json: JSON.stringify(current.data),
+      stats: current.stats,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      json: null,
+      error: err instanceof Error ? err.message : 'Could not read host sync database',
+    };
+  }
+});
+
 ipcMain.handle('kirana:openExternalUrl', async (_event, payload = {}) => {
   const url = typeof payload.url === 'string' ? payload.url.trim() : '';
   if (!isAllowedExternalUrl(url)) {
@@ -1202,6 +1268,15 @@ app.whenReady().then(async () => {
       staticDir,
       preferredPort: 3000,
     });
+    // Seed embedded Wi-Fi server with latest desktop backup immediately on launch
+    const latestJsonPath = path.join(getBackupDir(), 'latest-backup.json');
+    if (fs.existsSync(latestJsonPath) && embeddedSyncServer?.mergeHostBackupPayload) {
+      try {
+        embeddedSyncServer.mergeHostBackupPayload(fs.readFileSync(latestJsonPath, 'utf8'));
+      } catch {
+        // non-fatal seed failure
+      }
+    }
   } catch {
     embeddedSyncServer = null;
   }

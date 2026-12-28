@@ -5,6 +5,7 @@ import {
   Download,
   FileDown,
   MessageCircle,
+  Pencil,
   PlusCircle,
   Printer,
   X,
@@ -27,6 +28,7 @@ interface BillReceiptModalProps {
   /** Shown after creating a new bill so user can start next bill immediately */
   isNewBillSuccess?: boolean;
   onStartNewBill?: () => void;
+  onEditBill?: (bill: Bill) => void;
   initialPrintFeedback?: { type: 'success' | 'error'; message: string } | null;
 }
 
@@ -233,6 +235,7 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
   onClose,
   isNewBillSuccess = false,
   onStartNewBill,
+  onEditBill,
   initialPrintFeedback = null,
 }) => {
   const { language } = useI18n();
@@ -386,65 +389,65 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
       aria-label={tr(language, 'Bill Receipt', 'बिल रसिद')}
     >
       <div
-        className={`bg-white w-full rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[94vh] flex flex-col overflow-hidden ${
+        className={`bg-white w-full rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 h-[92vh] sm:h-auto max-h-[94vh] flex flex-col overflow-hidden ${
           paperSize === 'A4' ? 'sm:max-w-3xl' : 'sm:max-w-lg'
         }`}
       >
-        {/* Modal Header (hidden in print) */}
-        <div className="no-print flex items-center justify-between px-4 py-3.5 border-b border-slate-200 bg-green-50">
-          <div className="flex items-center gap-2">
+        {/* Compact Modal Header (hidden in print) */}
+        <div className="no-print shrink-0 flex items-center justify-between px-3 py-2 border-b border-slate-200 bg-green-50 gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             {isNewBillSuccess && (
-              <CheckCircle2 className="w-6 h-6 text-green-700 shrink-0" />
+              <CheckCircle2 className="w-5 h-5 text-green-700 shrink-0" />
             )}
-            <div>
-              <h2 className="font-bold text-slate-900 text-base sm:text-lg">
+            <div className="min-w-0">
+              <h2 className="font-bold text-slate-900 text-sm sm:text-base leading-tight truncate">
                 {isNewBillSuccess
-                  ? tr(language, `Bill #${bill.billNumber} Saved!`, `बिल #${bill.billNumber} सुरक्षित भयो!`)
+                  ? tr(language, `Bill #${bill.billNumber} Saved!`, `बिल #${bill.billNumber} सुरक्षित!`)
                   : tr(language, `Bill #${bill.billNumber}`, `बिल #${bill.billNumber}`)}
               </h2>
-              <p className="text-xs text-slate-600">
+              <p className="text-[11px] text-slate-600 leading-tight">
                 {tr(
                   language,
-                  paperSize === 'A4' ? 'A4 Full Page Invoice' : `Thermal Receipt (${paperSize})`,
-                  paperSize === 'A4' ? 'A4 पूरा पेज बिल' : `थर्मल रसिद (${paperSize})`,
+                  paperSize === 'A4' ? 'A4 Full Page Invoice' : `Thermal (${paperSize})`,
+                  paperSize === 'A4' ? 'A4 पूरा पेज बिल' : `थर्मल (${paperSize})`,
                 )}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={tr(language, 'Close', 'बन्द गर्नुहोस्')}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 hover:bg-white hover:text-slate-900"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
 
-        {/* Receipt Body */}
-        <div className="p-4 overflow-y-auto bg-slate-50 flex-1">
-          <div className="no-print flex flex-wrap gap-2 mb-3">
+          <div className="flex items-center gap-1 shrink-0">
             {(['58mm', '80mm', 'A4'] as PaperSize[]).map((size) => (
               <button
                 key={size}
                 type="button"
                 data-testid={`receipt-paper-${size}`}
                 onClick={() => setPaperSize(size)}
-                className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                   paperSize === size
                     ? 'bg-green-700 border-green-700 text-white'
                     : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                {size === 'A4' ? 'A4 Full Page' : size}
+                {size}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={tr(language, 'Close', 'बन्द गर्नुहोस्')}
+              className="ml-0.5 h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-white hover:text-slate-900"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
+        </div>
 
+        {/* Receipt Body — gets maximum visible screen space */}
+        <div className="p-2.5 sm:p-3.5 overflow-y-auto bg-slate-50 flex-1 min-h-0">
           {feedback && (
             <div
               role="status"
-              className={`no-print mb-3 px-3 py-2.5 rounded-xl text-sm font-medium border ${
+              className={`no-print mb-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${
                 feedback.type === 'success'
                   ? 'bg-green-50 text-green-800 border-green-200'
                   : 'bg-red-50 text-red-800 border-red-200'
@@ -464,78 +467,87 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
           </div>
         </div>
 
-        {/* Modal Actions (hidden in print) */}
-        <div className="no-print p-4 border-t border-slate-200 bg-white space-y-2.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {/* Compact Modal Actions (hidden in print) */}
+        <div className="no-print shrink-0 px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-t border-slate-200 bg-white space-y-1.5">
+          {/* Row 1: Print & PDF */}
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={handlePrintConfigured}
               disabled={printing}
-              className="min-h-[46px] px-4 rounded-xl bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:opacity-60 text-white font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
+              className="min-h-[36px] px-2.5 rounded-lg bg-green-700 hover:bg-green-800 active:bg-green-900 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
             >
-              <Printer className="w-5 h-5" />
-              {isNewBillSuccess
-                ? tr(language, 'Print Receipt', 'रसिद प्रिन्ट गर्नुहोस्')
-                : tr(language, 'Reprint Bill', 'बिल पुन: प्रिन्ट गर्नुहोस्')}
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {isNewBillSuccess
+                  ? tr(language, 'Print', 'प्रिन्ट')
+                  : tr(language, 'Reprint', 'पुन: प्रिन्ट')}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={handleBrowserPrintPdf}
               disabled={printing}
-              className="min-h-[46px] px-4 rounded-xl border-2 border-green-700 bg-white hover:bg-green-50 active:bg-green-100 disabled:opacity-60 text-green-800 font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
+              className="min-h-[36px] px-2.5 rounded-lg border border-green-700 bg-white hover:bg-green-50 active:bg-green-100 disabled:opacity-60 text-green-800 font-bold text-xs inline-flex items-center justify-center gap-1.5"
             >
-              <FileDown className="w-5 h-5" />
-              {tr(language, 'Print / Save PDF', 'प्रिन्ट / PDF सुरक्षित')}
+              <FileDown className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {tr(language, 'Save PDF', 'PDF सेभ')}
+              </span>
             </button>
           </div>
 
-          {/* WhatsApp Format Selection (A4 Size vs Thermal 58mm/80mm) */}
-          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-emerald-950">
-                {tr(language, 'WhatsApp Bill Format:', 'WhatsApp बिल साइज छान्नुहोस्:')}
+          {/* Row 2: Compact WhatsApp Format + Send / Save / Copy */}
+          <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-1.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-emerald-950 uppercase tracking-wide">
+                {tr(language, 'WhatsApp:', 'WhatsApp:')}
               </span>
-              <div className="inline-flex rounded-lg bg-white border border-emerald-200 p-0.5 gap-1">
+              <div className="inline-flex rounded-md bg-white border border-emerald-200 p-0.5 gap-0.5">
                 <button
                   type="button"
                   data-testid="whatsapp-format-A4"
                   onClick={() => setPaperSize('A4')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
                     isA4Selected
                       ? 'bg-emerald-700 text-white'
                       : 'text-slate-700 hover:bg-emerald-50'
                   }`}
                 >
-                  {tr(language, 'A4 PDF Bill', 'A4 PDF बिल')}
+                  {tr(language, 'A4 PDF', 'A4 PDF')}
                 </button>
                 <button
                   type="button"
                   data-testid="whatsapp-format-thermal"
                   onClick={() => setPaperSize(defaultThermalSize)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
                     !isA4Selected
                       ? 'bg-emerald-700 text-white'
                       : 'text-slate-700 hover:bg-emerald-50'
                   }`}
                 >
-                  {tr(language, `Thermal (${isA4Selected ? defaultThermalSize : paperSize})`, `थर्मल (${isA4Selected ? defaultThermalSize : paperSize})`)}
+                  {tr(
+                    language,
+                    `Thermal (${isA4Selected ? defaultThermalSize : paperSize})`,
+                    `थर्मल (${isA4Selected ? defaultThermalSize : paperSize})`,
+                  )}
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={handleSendWhatsApp}
                 disabled={sharingWa}
                 data-testid="receipt-whatsapp-btn"
-                className="sm:col-span-2 min-h-[44px] px-4 rounded-xl bg-[#25D366] hover:brightness-95 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2"
+                className="min-h-[34px] px-2 rounded-lg bg-[#25D366] hover:brightness-95 disabled:opacity-60 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1"
               >
-                <MessageCircle className="w-5 h-5" />
-                {isA4Selected
-                  ? tr(language, 'Send A4 PDF on WhatsApp', 'A4 PDF WhatsApp मा पठाउनुहोस्')
-                  : tr(language, `Send ${paperSize} Bill on WhatsApp`, `${paperSize} बिल WhatsApp मा पठाउनुहोस्`)}
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {tr(language, 'Send', 'पठाउनुहोस्')}
+                </span>
               </button>
 
               <button
@@ -543,44 +555,68 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
                 onClick={handleDownloadBillFile}
                 disabled={sharingWa}
                 data-testid="receipt-download-image-btn"
-                className="min-h-[44px] px-3 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-100/60 text-emerald-900 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5"
+                className="min-h-[34px] px-2 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100/60 text-emerald-900 font-bold text-[11px] inline-flex items-center justify-center gap-1"
               >
-                <Download className="w-4 h-4" />
-                {isA4Selected
-                  ? tr(language, 'Save A4 PDF', 'A4 PDF सेभ')
-                  : tr(language, 'Save PNG', 'फोटो सेभ')}
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {isA4Selected
+                    ? tr(language, 'PDF', 'PDF')
+                    : tr(language, 'PNG', 'फोटो')}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCopyBillText}
                 data-testid="receipt-copy-btn"
-                className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5"
+                className="min-h-[34px] px-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold text-[11px] inline-flex items-center justify-center gap-1"
               >
-                <Copy className="w-4 h-4" />
-                {tr(language, 'Copy Bill', 'बिल कपी')}
+                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {tr(language, 'Copy', 'कपी')}
+                </span>
               </button>
             </div>
           </div>
 
-          {isNewBillSuccess && onStartNewBill ? (
-            <button
-              type="button"
-              onClick={onStartNewBill}
-              className="w-full min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base inline-flex items-center justify-center gap-2"
-            >
-              <PlusCircle className="w-5 h-5" />
-              {tr(language, 'Start New Bill', 'नयाँ बिल सुरु गर्नुहोस्')}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-sm"
-            >
-              {tr(language, 'Close', 'बन्द गर्नुहोस्')}
-            </button>
-          )}
+          {/* Row 3: Edit & Close / New Bill */}
+          <div className={onEditBill ? 'grid grid-cols-2 gap-1.5' : 'block'}>
+            {onEditBill && (
+              <button
+                type="button"
+                data-testid="receipt-edit-bill-btn"
+                onClick={() => onEditBill(bill)}
+                className="min-h-[34px] px-2.5 rounded-lg border border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-950 font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {tr(language, `Edit #${bill.billNumber}`, `एडिट #${bill.billNumber}`)}
+                </span>
+              </button>
+            )}
+
+            {isNewBillSuccess && onStartNewBill ? (
+              <button
+                type="button"
+                onClick={onStartNewBill}
+                aria-label={tr(language, 'Start New Bill', 'नयाँ बिल सुरु गर्नुहोस्')}
+                className="w-full min-h-[34px] px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {tr(language, 'New Bill', 'नयाँ बिल')}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[34px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs"
+              >
+                {tr(language, 'Close', 'बन्द')}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

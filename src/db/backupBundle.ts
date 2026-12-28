@@ -56,6 +56,7 @@ interface KiranaDesktopBackupBridge {
     error?: string;
   }>;
   readAutoBackup?: () => Promise<{ ok: boolean; json: string | null; error?: string }>;
+  pullHostSyncData?: () => Promise<{ ok: boolean; json: string | null; error?: string }>;
   onBeforeClose?: (callback: () => void) => () => void;
   notifyBackupFlushed?: () => void;
 }
@@ -1760,21 +1761,66 @@ export function scheduleAutoBackup(reason = 'change'): void {
  * Automatically checks the linked backup folder on app open and merges any
  * missing bills/items safely into IndexedDB (NEVER deletes existing bills).
  */
+export async function mergeHostSyncDataIfDesktop(): Promise<{
+  restored: boolean;
+  billsRestored: number;
+  itemsRestored: number;
+}> {
+  const desktop = getDesktopBridge();
+  if (!desktop?.pullHostSyncData) {
+    return { restored: false, billsRestored: 0, itemsRestored: 0 };
+  }
+  try {
+    const res = await desktop.pullHostSyncData();
+    if (res?.ok && res.json) {
+      const merged = await restoreBackupJson(res.json, 'merge');
+      return {
+        restored: merged.billsRestored > 0 || merged.itemsRestored > 0,
+        billsRestored: merged.billsRestored,
+        itemsRestored: merged.itemsRestored,
+      };
+    }
+  } catch {
+    // non-fatal desktop host sync check
+  }
+  return { restored: false, billsRestored: 0, itemsRestored: 0 };
+}
+
 export async function autoRestoreFromSavedFolder(): Promise<AutoRestoreResult> {
   const desktop = getDesktopBridge();
   if (desktop?.readAutoBackup) {
     try {
-      const [diskRes, folderRes] = await Promise.all([
+      const [diskRes, hostRes, folderRes] = await Promise.all([
         desktop.readAutoBackup(),
+        desktop.pullHostSyncData ? desktop.pullHostSyncData() : Promise.resolve(null),
         desktop.getBackupFolder ? desktop.getBackupFolder() : Promise.resolve(null),
       ]);
+      let totalBills = 0;
+      let totalItems = 0;
+      let preserved = 0;
+      let hadSource = false;
       if (diskRes?.ok && diskRes.json) {
         const res = await restoreBackupJson(diskRes.json, 'merge');
+        totalBills += res.billsRestored;
+        totalItems = Math.max(totalItems, res.itemsRestored);
+        preserved = Math.max(preserved, res.billsPreserved);
+        hadSource = true;
+      }
+      if (hostRes?.ok && hostRes.json) {
+        const res = await restoreBackupJson(hostRes.json, 'merge');
+        totalBills += res.billsRestored;
+        totalItems = Math.max(totalItems, res.itemsRestored);
+        preserved = Math.max(preserved, res.billsPreserved);
+        hadSource = true;
+      }
+      if (hadSource) {
         return {
           restored: true,
           source: 'folder',
           folderName: folderRes?.folderPath || 'Desktop Backups',
-          ...res,
+          billsRestored: totalBills,
+          itemsRestored: totalItems,
+          billsPreserved: preserved,
         };
       }
     } catch (err) {

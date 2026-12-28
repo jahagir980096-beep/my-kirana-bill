@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, ReceiptText, Search, X } from 'lucide-react';
+import { Calendar, Pencil, ReceiptText, Search, X } from 'lucide-react';
 import type { Bill, PaymentMethod, ShopSettings } from '../types';
 import { useI18n } from '../i18n/I18nContext';
 import {
@@ -18,6 +18,7 @@ import {
 interface BillHistoryPageProps {
   bills: Bill[];
   settings: ShopSettings;
+  onEditBill?: (bill: Bill) => void;
 }
 
 const HISTORY_PAYMENT_FILTERS: Array<PaymentMethod | 'ALL'> = [
@@ -31,6 +32,7 @@ const HISTORY_PAYMENT_FILTERS: Array<PaymentMethod | 'ALL'> = [
 export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
   bills,
   settings,
+  onEditBill,
 }) => {
   const { language } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
@@ -178,99 +180,121 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
       ) : (
         <div className="space-y-2.5">
           {filteredBills.map((bill) => (
-            <button
+            <div
               key={bill.id}
-              type="button"
-              onClick={() => setSelectedBill(bill)}
-              data-testid={`history-bill-${bill.billNumber}`}
-              className="w-full text-left p-4 rounded-2xl bg-white border-2 border-slate-200 hover:border-green-600 hover:bg-green-50/40 active:bg-green-50 flex flex-wrap items-center justify-between gap-3 shadow-2xs"
+              className="rounded-2xl bg-white border-2 border-slate-200 hover:border-green-600 shadow-2xs flex flex-col sm:flex-row sm:items-stretch overflow-hidden"
             >
-              <div className="space-y-1 min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-extrabold text-slate-900 text-base sm:text-lg font-mono">
-                    #{bill.billNumber}
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${paymentBadgeClass(
-                      bill.paymentMethod,
-                    )}`}
-                  >
-                    {paymentMethodLabel(bill.paymentMethod, language)}
-                  </span>
-                </div>
-                <div className="text-xs sm:text-sm text-slate-600">
-                  {(() => {
-                    const dual = formatDualDate(bill.createdAt);
-                    return language === 'ne' ? dual.lineNe : dual.lineEn;
-                  })()}{' '}
-                  • {formatTimeHHMM(bill.createdAt)} •{' '}
-                  {bill.items.length}{' '}
-                  {bill.items.length === 1
-                    ? tr(language, 'item', 'सामान')
-                    : tr(language, 'items', 'सामानहरू')}
-                </div>
-                {bill.items.length > 0 && (
-                  <div className="text-xs text-slate-700 font-medium truncate">
-                    {bill.items
-                      .slice(0, 4)
-                      .map((item) => {
-                        const name =
-                          language === 'ne'
-                            ? item.nameNe || item.nameEn
-                            : item.nameEn || item.nameNe;
-                        return `${name} (${formatQuantity(item.quantity, item.quantityUnit, language)})`;
-                      })
-                      .join(', ')}
-                    {bill.items.length > 4 ? ` +${bill.items.length - 4}` : ''}
-                  </div>
-                )}
-                {(bill.customerName || bill.customerPhone) && (
-                  <div className="text-xs text-slate-500">
-                    {[bill.customerName, bill.customerPhone].filter(Boolean).join(' • ')}
-                  </div>
-                )}
-                {bill.paymentMethod !== 'CREDIT' &&
-                  typeof bill.cashReceived === 'number' &&
-                  bill.cashReceived > 0 && (
-                    <div
-                      data-testid={`history-cash-info-${bill.billNumber}`}
-                      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold"
+              <button
+                type="button"
+                onClick={() => setSelectedBill(bill)}
+                data-testid={`history-bill-${bill.billNumber}`}
+                className="flex-1 text-left p-4 hover:bg-green-50/40 active:bg-green-50 flex flex-wrap items-center justify-between gap-3 min-w-0"
+              >
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-extrabold text-slate-900 text-base sm:text-lg font-mono">
+                      #{bill.billNumber}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${paymentBadgeClass(
+                        bill.paymentMethod,
+                      )}`}
                     >
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
-                        {tr(language, 'Given:', 'दिएको:')}{' '}
-                        {bill.receivedCurrency === 'INR' && bill.receivedInrAmount
-                          ? `₹${bill.receivedInrAmount} INR → ${formatNPR(bill.cashReceived)}`
-                          : formatNPR(bill.cashReceived)}
+                      {paymentMethodLabel(bill.paymentMethod, language)}
+                    </span>
+                    {bill.updatedAt && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                        {tr(language, 'Edited', 'एडिट')}
                       </span>
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        {tr(language, 'Return:', 'फिर्ता:')}{' '}
-                        {formatNPR(bill.changeReturned ?? 0)}
+                    )}
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-600">
+                    {(() => {
+                      const dual = formatDualDate(bill.createdAt);
+                      return language === 'ne' ? dual.lineNe : dual.lineEn;
+                    })()}{' '}
+                    • {formatTimeHHMM(bill.createdAt)} •{' '}
+                    {bill.items.length}{' '}
+                    {bill.items.length === 1
+                      ? tr(language, 'item', 'सामान')
+                      : tr(language, 'items', 'सामानहरू')}
+                  </div>
+                  {bill.items.length > 0 && (
+                    <div className="text-xs text-slate-700 font-medium truncate">
+                      {bill.items
+                        .slice(0, 4)
+                        .map((item) => {
+                          const name =
+                            language === 'ne'
+                              ? item.nameNe || item.nameEn
+                              : item.nameEn || item.nameNe;
+                          return `${name} (${formatQuantity(item.quantity, item.quantityUnit, language)})`;
+                        })
+                        .join(', ')}
+                      {bill.items.length > 4 ? ` +${bill.items.length - 4}` : ''}
+                    </div>
+                  )}
+                  {(bill.customerName || bill.customerPhone) && (
+                    <div className="text-xs text-slate-500">
+                      {[bill.customerName, bill.customerPhone].filter(Boolean).join(' • ')}
+                    </div>
+                  )}
+                  {bill.paymentMethod !== 'CREDIT' &&
+                    typeof bill.cashReceived === 'number' &&
+                    bill.cashReceived > 0 && (
+                      <div
+                        data-testid={`history-cash-info-${bill.billNumber}`}
+                        className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold"
+                      >
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                          {tr(language, 'Given:', 'दिएको:')}{' '}
+                          {bill.receivedCurrency === 'INR' && bill.receivedInrAmount
+                            ? `₹${bill.receivedInrAmount} INR → ${formatNPR(bill.cashReceived)}`
+                            : formatNPR(bill.cashReceived)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          {tr(language, 'Return:', 'फिर्ता:')}{' '}
+                          {formatNPR(bill.changeReturned ?? 0)}
+                        </span>
+                      </div>
+                    )}
+                  {bill.paymentMethod === 'CREDIT' && (bill.dueAmount ?? 0) > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold">
+                      {(bill.paidAmount ?? 0) > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
+                          {tr(language, 'Paid:', 'बुझाएको:')} {formatNPR(bill.paidAmount ?? 0)}
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200">
+                        {tr(language, 'Due:', 'बाँकी:')} {formatNPR(bill.dueAmount ?? bill.total)}
                       </span>
                     </div>
                   )}
-                {bill.paymentMethod === 'CREDIT' && (bill.dueAmount ?? 0) > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold">
-                    {(bill.paidAmount ?? 0) > 0 && (
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
-                        {tr(language, 'Paid:', 'बुझाएको:')} {formatNPR(bill.paidAmount ?? 0)}
-                      </span>
-                    )}
-                    <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200">
-                      {tr(language, 'Due:', 'बाँकी:')} {formatNPR(bill.dueAmount ?? bill.total)}
-                    </span>
-                  </div>
-                )}
-              </div>
+                </div>
 
-              <div className="text-right shrink-0">
-                <div className="text-lg sm:text-xl font-extrabold text-green-800">
-                  {formatNPR(bill.total)}
+                <div className="text-right shrink-0">
+                  <div className="text-lg sm:text-xl font-extrabold text-green-800">
+                    {formatNPR(bill.total)}
+                  </div>
+                  <div className="text-xs font-semibold text-green-700">
+                    {tr(language, 'View / Reprint →', 'हेर्नुहोस् / प्रिन्ट →')}
+                  </div>
                 </div>
-                <div className="text-xs font-semibold text-green-700">
-                  {tr(language, 'View / Reprint →', 'हेर्नुहोस् / प्रिन्ट →')}
-                </div>
-              </div>
-            </button>
+              </button>
+
+              {onEditBill && (
+                <button
+                  type="button"
+                  data-testid={`edit-bill-${bill.billNumber}`}
+                  onClick={() => onEditBill(bill)}
+                  title={tr(language, `Edit Bill #${bill.billNumber}`, `बिल #${bill.billNumber} एडिट गर्नुहोस्`)}
+                  className="sm:w-24 min-h-[42px] px-3 py-2 border-t sm:border-t-0 sm:border-l border-slate-200 bg-amber-50/70 hover:bg-amber-100 text-amber-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <Pencil className="w-4 h-4 text-amber-700" />
+                  <span>{tr(language, 'Edit', 'एडिट')}</span>
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -280,6 +304,14 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
           bill={selectedBill}
           settings={settings}
           onClose={() => setSelectedBill(null)}
+          onEditBill={
+            onEditBill
+              ? (bill) => {
+                  setSelectedBill(null);
+                  onEditBill(bill);
+                }
+              : undefined
+          }
         />
       )}
     </main>

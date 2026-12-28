@@ -1,19 +1,29 @@
-# MY KIRANA BILL — Offline-First Nepal Grocery Shop Billing POS
+# MY KIRANA BILL — Offline-First Nepal Grocery Shop Billing POS (v1.0.6)
 
-**MY KIRANA BILL** is a fast, simple, 100% offline-first Point-of-Sale (POS) billing app built specifically for Nepali grocery (*Kirana*) shops. It supports **English and Nepali (नेपाली)** bilingual billing, **Smart Weight & Quantity Calculation** (Gram/KG, ML/Liter, Piece, Packet) with exact NPR currency math, **58mm & 80mm thermal receipt printing** (including Devanagari Unicode raster printing on Android Bluetooth printers), and **safe local IndexedDB storage** with JSON backup & restore.
+**MY KIRANA BILL** is a fast, simple, 100% offline-first Point-of-Sale (POS) billing app built specifically for Nepal–India border grocery (*Kirana*) shops. Available as a **Windows Desktop App (`.exe`)**, **Android Mobile App (`.apk`)**, and **Installable Web App (PWA)**, it supports **English and Nepali (नेपाली)** bilingual billing, **Smart Weight & Quantity Calculation** (Gram/KG, ML/Liter, Piece, Packet) with exact NPR/INR math, **58mm / 80mm / A4 receipt printing** (including Devanagari Unicode raster printing on Android Bluetooth printers), **Direct WhatsApp Billing**, **Customer Credit / Udhar Khata**, and **Username + Password Secured Local Wi-Fi Sync**.
 
-> **Focused & Clutter-Free by Design**
-> - **Zero bloat:** No stock/inventory management, no purchase orders, no suppliers, no warehouses, no branches, no ERP, no subscriptions, and no dummy sales data.
-> - **Bills are never auto-deleted:** Saved bills remain permanently in local IndexedDB storage and are safely merged (never overwritten or wiped) during JSON backup restore.
+> **Created by Jahagir** • WhatsApp / Call: **+977 9800961009**
+>
+> **Promo Video (TikTok 9:16 Full HD MP4):** [`public/promo/MY-KIRANA-BILL-TikTok-HD.mp4`](public/promo/MY-KIRANA-BILL-TikTok-HD.mp4) (`1080×1920`, H.264 + AAC, showcasing Web App, Windows `.exe`, and Android `.apk`).
+
+> **Focused & Safe by Design**
+> - **Zero bloat:** No subscriptions, no mandatory cloud server, and no dummy sales data.
+> - **Bills are never auto-deleted:** Saved bills remain permanently in local IndexedDB storage, support **in-place editing (keeping the same Bill No.)**, and are safely merged (never overwritten or wiped) during JSON backup restore.
+> - **Automated GitHub Releases:** Pushing to `main`/`master` (or tagging `v*`) triggers `.github/workflows/release-exe-apk.yml` to build and publish `My-Kirana-Bill-Setup-<ver>.exe`, `My-Kirana-Bill-<ver>.apk`, and `My-Kirana-Bill-Update-<ver>.zip` (with `.sha256` checksum).
 
 ---
 
-## Features
+## Features (v1.0.6)
 
-- **Clean 7-Item Dashboard:** `New Bill`, `Today's Total Sales (आजको कुल बिक्री)`, `Today's Total Bills`, `Today's Cash Sales`, `Bill History`, `Manage Items`, and `Printer Settings`.
+- **Clean Billing Dashboard:** `New Bill`, `Today's Total Sales (आजको कुल बिक्री)`, `Today's Total Bills`, `Today's Cash Sales`, `Bill History`, `Manage Items`, `Credit / Udhar Khata`, and `Printer Settings`.
+- **In-Place Bill Edit:** Edit any saved bill from `Bill History` or the receipt viewer while keeping the original Bill No., date, and sequence intact.
+- **Compact Mobile Receipt Viewer:** Clean mobile-friendly receipt preview with quick `58mm` / `80mm` / `A4` switching, `Reprint`, `Save PDF`, `Save PNG`, `Copy`, and **1-click Direct WhatsApp Bill Send**.
+- **Username + Password Local Wi-Fi Sync:** Sync bills, items, customers, and settings across your Windows PC and Android phones directly over shop Wi-Fi with scrypt-hashed username + password authentication (no cloud required).
+- **Dual B.S. / A.D. Date & NPR ↔ INR Batta:** Full Bikram Sambat and Gregorian calendar support plus Nepal–India currency conversion.
 - **Smart Weight Calculator:** Instant one-tap presets (`100g`, `250g`, `500g`, `750g`, `1 KG`, `1.5 KG`, `2 KG`, `5 KG`; `100ml`–`2 Liter`) and decimal entry (`0.25`, `0.50`, `0.75`, `1.25 KG`) using exact integer minor-unit arithmetic (no floating-point rounding bugs).
 - **12 Preloaded Nepali Grocery Items:** Rice (`चामल`), Dal (`दाल`), Wheat Flour (`आटा`), Sugar (`चिनी`), Salt (`नुन`), Cooking Oil (`तेल`), Potato (`आलु`), Onion (`प्याज`), Tomato (`टमाटर`), Gram (`चना`), Tea (`चिया`), and Spices (`मसला`) — fully editable, plus one-off manual custom items during billing.
-- **Payment Methods & Daily Sales Report:** Tracks `CASH`, `QR`, `CARD`, and `OTHER` payments plus total discounts and daily bill counts.
+- **Payment Methods & Daily Sales Report:** Tracks `CASH`, `QR`, `CARD`, `CREDIT`, and `OTHER` payments plus total discounts, VAT (`13%`), and daily bill counts.
+- **Auto-Backup & Safe Close:** Automatic JSON + Excel + ZIP backup support with close confirmation prompt so shop data stays protected.
 - **Bilingual UI & Receipts:** Instant `EN / नेपाली` switch across all screens, with bilingual receipts (`Rice (चामल)`, `धन्यवाद! फेरि आउनुहोला।`).
 - **100% Offline Ready:** Works with zero internet connection via IndexedDB and Service Worker / PWA caching.
 

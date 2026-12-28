@@ -21,6 +21,7 @@ export interface SyncBill {
   billNumber: string;
   billSequence: number;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface SyncCustomer {
@@ -48,11 +49,13 @@ export interface SyncBackupPayload {
 export interface LocalSyncOptions {
   dataDir?: string;
   envPin?: string;
+  envUsername?: string;
   sessionSecret?: string;
   port?: number;
 }
 
 interface StoredAuthRecord {
+  username?: string;
   salt: string;
   hash: string;
   createdAt: string;
@@ -137,7 +140,7 @@ export function mergeShopPayloads(
     };
   }
 
-  // 1. Merge Bills — strictly union by id AND billNumber (never delete old bills)
+  // 1. Merge Bills — strictly union by id AND billNumber; keep newer edited version by updatedAt
   const billById = new Map<string, SyncBill>();
   const seenBillNumbers = new Set<string>();
   for (const bill of existing.bills) {
@@ -147,7 +150,14 @@ export function mergeShopPayloads(
   }
   for (const bill of incoming.bills) {
     if (!bill || typeof bill.id !== 'string') continue;
-    if (!billById.has(bill.id) && !seenBillNumbers.has(bill.billNumber)) {
+    const prev = billById.get(bill.id);
+    if (prev) {
+      if ((bill.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
+        billById.set(bill.id, bill);
+      }
+      continue;
+    }
+    if (!seenBillNumbers.has(bill.billNumber)) {
       billById.set(bill.id, bill);
       if (bill.billNumber) seenBillNumbers.add(bill.billNumber);
     }
@@ -307,6 +317,26 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
     return pin.trim();
   }
 
+  function getEnvUsername(): string {
+    const user = options.envUsername ?? process.env.SHOP_SYNC_USERNAME ?? '';
+    return user.trim().toLowerCase();
+  }
+
+  function normalizeUsername(raw: unknown): string {
+    return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  }
+
+  function isValidUsername(raw: unknown): boolean {
+    const cleaned = typeof raw === 'string' ? raw.trim() : '';
+    return cleaned.length >= 2 && cleaned.length <= 40;
+  }
+
+  function sha256Equal(a: string, b: string): boolean {
+    const ha = crypto.createHash('sha256').update(a, 'utf8').digest();
+    const hb = crypto.createHash('sha256').update(b, 'utf8').digest();
+    return crypto.timingSafeEqual(ha, hb);
+  }
+
   function readStoredAuth(): StoredAuthRecord | null {
     try {
       if (!fs.existsSync(authFilePath)) return null;
@@ -319,6 +349,10 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
         raw.hash.length > 0
       ) {
         return {
+          username:
+            typeof raw.username === 'string' && raw.username.trim()
+              ? raw.username.trim().toLowerCase()
+              : undefined,
           salt: raw.salt,
           hash: raw.hash,
           createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
@@ -334,20 +368,31 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
     return getEnvPin().length > 0 || readStoredAuth() !== null;
   }
 
-  function verifyPin(candidate: string): boolean {
+  function isUsernameRequired(): boolean {
+    if (getEnvPin().length > 0) {
+      return getEnvUsername().length > 0;
+    }
+    const auth = readStoredAuth();
+    return Boolean(auth?.username);
+  }
+
+  function verifyCredentials(candidateUsername: string, candidatePassword: string): boolean {
     const envPin = getEnvPin();
     if (envPin.length > 0) {
-      const a = crypto.createHash('sha256').update(candidate, 'utf8').digest();
-      const b = crypto.createHash('sha256').update(envPin, 'utf8').digest();
-      return crypto.timingSafeEqual(a, b);
+      const passOk = sha256Equal(candidatePassword, envPin);
+      const envUser = getEnvUsername();
+      if (!envUser) return passOk;
+      return sha256Equal(normalizeUsername(candidateUsername), envUser) && passOk;
     }
 
     const auth = readStoredAuth();
     if (!auth) return false;
-    const derived = crypto.scryptSync(candidate, auth.salt, 64);
+    const derived = crypto.scryptSync(candidatePassword, auth.salt, 64);
     const storedBuf = Buffer.from(auth.hash, 'hex');
-    if (derived.length !== storedBuf.length) return false;
-    return crypto.timingSafeEqual(derived, storedBuf);
+    const passOk =
+      derived.length === storedBuf.length && crypto.timingSafeEqual(derived, storedBuf);
+    if (!auth.username) return passOk;
+    return sha256Equal(normalizeUsername(candidateUsername), auth.username) && passOk;
   }
 
   function issueToken(): { token: string; expiresAt: number } {
@@ -480,7 +525,7 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
 
   function requireAuth(req: Request, res: Response, next: NextFunction): void {
     if (!isPinConfigured()) {
-      res.status(401).json({ error: 'Shop Sync PIN is not set yet. Set a PIN first.' });
+      res.status(401).json({ error: 'Shop Sync login is not set up yet. Set Username & Password first.' });
       return;
     }
     const authHeader = req.headers.authorization || '';
@@ -490,19 +535,24 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
     }
     const token = authHeader.slice('Bearer '.length).trim();
     if (!verifyToken(token)) {
-      res.status(401).json({ error: 'Session expired or invalid. Enter Shop Sync PIN again.' });
+      res.status(401).json({ error: 'Session expired or invalid. Sign in with Username & Password again.' });
       return;
     }
     next();
   }
 
-  // Public status endpoint — exposes ZERO customer/bill PII
+  // Public status endpoint — exposes ZERO customer/bill PII or credentials
   router.get('/info', (_req: Request, res: Response) => {
     const existing = readDiskPayload();
+    const configured = isPinConfigured();
+    const usernameRequired = isUsernameRequired();
     res.json({
       available: true,
       mode: 'local-disk-lan',
-      pinConfigured: isPinConfigured(),
+      pinConfigured: configured,
+      authConfigured: configured,
+      usernameRequired,
+      legacyPinOnly: configured && !usernameRequired && getEnvPin().length === 0,
       envPinActive: getEnvPin().length > 0,
       dbExists: existing !== null,
       port,
@@ -511,26 +561,40 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
     });
   });
 
-  // First-run PIN setup (locks itself permanently once claimed or when SHOP_SYNC_PIN env var is set)
-  router.post('/setup-pin', (req: Request, res: Response) => {
+  // First-run account setup (locks itself permanently once claimed or when env var is set)
+  const handleSetupAccount = (req: Request, res: Response): void => {
     if (isPinConfigured()) {
       res.status(409).json({
-        error: 'Shop Sync PIN is already configured. Please unlock using your existing PIN.',
+        error: 'Shop Sync login is already configured. Please sign in with your existing Username & Password.',
       });
       return;
     }
 
-    const pin = isRecord(req.body) && typeof req.body.pin === 'string' ? req.body.pin.trim() : '';
-    if (pin.length < 4 || pin.length > 20) {
-      res.status(400).json({ error: 'PIN must be between 4 and 20 characters.' });
+    const rawUser = isRecord(req.body) && typeof req.body.username === 'string' ? req.body.username : '';
+    const hasUserField = rawUser.trim().length > 0;
+    if (hasUserField && !isValidUsername(rawUser)) {
+      res.status(400).json({ error: 'Username must be between 2 and 40 characters.' });
+      return;
+    }
+
+    const password =
+      isRecord(req.body) && typeof req.body.password === 'string'
+        ? req.body.password.trim()
+        : isRecord(req.body) && typeof req.body.pin === 'string'
+          ? req.body.pin.trim()
+          : '';
+    if (password.length < 4 || password.length > 64) {
+      res.status(400).json({ error: 'Password must be between 4 and 64 characters.' });
       return;
     }
 
     try {
       ensureDirs();
       const salt = crypto.randomBytes(16).toString('hex');
-      const hash = crypto.scryptSync(pin, salt, 64).toString('hex');
+      const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+      const normalizedUser = hasUserField ? normalizeUsername(rawUser) : '';
       const record: StoredAuthRecord = {
+        ...(normalizedUser ? { username: normalizedUser } : {}),
         salt,
         hash,
         createdAt: new Date().toISOString(),
@@ -547,34 +611,87 @@ export function createLocalSyncRouter(options: LocalSyncOptions = {}): Router {
         ok: true,
         token: session.token,
         expiresAt: session.expiresAt,
+        usernameRequired: Boolean(normalizedUser),
       });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code === 'EEXIST') {
-        res.status(409).json({ error: 'Shop Sync PIN was already configured.' });
+        res.status(409).json({ error: 'Shop Sync login was already configured.' });
         return;
       }
-      res.status(500).json({ error: 'Could not save Shop Sync PIN.' });
+      res.status(500).json({ error: 'Could not save Shop Sync credentials.' });
+    }
+  };
+
+  router.post('/setup-pin', handleSetupAccount);
+  router.post('/setup-account', handleSetupAccount);
+
+  // Authenticated credential upgrade (e.g., migrating legacy PIN-only shop to Username + Password)
+  router.post('/upgrade-credentials', requireAuth, (req: Request, res: Response) => {
+    if (getEnvPin().length > 0) {
+      res.status(403).json({ error: 'Credentials are managed by server environment variables.' });
+      return;
+    }
+    const rawUser = isRecord(req.body) && typeof req.body.username === 'string' ? req.body.username : '';
+    if (!isValidUsername(rawUser)) {
+      res.status(400).json({ error: 'Username must be between 2 and 40 characters.' });
+      return;
+    }
+    const password =
+      isRecord(req.body) && typeof req.body.password === 'string' ? req.body.password.trim() : '';
+    if (password.length < 4 || password.length > 64) {
+      res.status(400).json({ error: 'Password must be between 4 and 64 characters.' });
+      return;
+    }
+
+    try {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+      atomicWriteJson(authFilePath, {
+        username: normalizeUsername(rawUser),
+        salt,
+        hash,
+        createdAt: new Date().toISOString(),
+      });
+      const session = issueToken();
+      res.json({
+        ok: true,
+        token: session.token,
+        expiresAt: session.expiresAt,
+        usernameRequired: true,
+      });
+    } catch {
+      res.status(500).json({ error: 'Could not update Shop Sync login credentials.' });
     }
   });
 
-  // Unlock local sync with Shop Sync PIN
+  // Unlock local sync with Username & Password (or legacy PIN if not upgraded yet)
   router.post('/login', (req: Request, res: Response) => {
     const ipKey = req.ip || req.socket.remoteAddress || 'local';
     if (!checkRateLimit(ipKey)) {
-      res.status(429).json({ error: 'Too many incorrect PIN attempts. Wait 5 minutes and try again.' });
+      res.status(429).json({ error: 'Too many incorrect login attempts. Wait 5 minutes and try again.' });
       return;
     }
 
     if (!isPinConfigured()) {
-      res.status(400).json({ error: 'No Shop Sync PIN configured yet. Set a PIN first.' });
+      res.status(400).json({ error: 'No Shop Sync login configured yet. Set Username & Password first.' });
       return;
     }
 
-    const pin = isRecord(req.body) && typeof req.body.pin === 'string' ? req.body.pin.trim() : '';
-    if (!pin || !verifyPin(pin)) {
+    const username = isRecord(req.body) && typeof req.body.username === 'string' ? req.body.username : '';
+    const password =
+      isRecord(req.body) && typeof req.body.password === 'string'
+        ? req.body.password.trim()
+        : isRecord(req.body) && typeof req.body.pin === 'string'
+          ? req.body.pin.trim()
+          : '';
+    if (!password || !verifyCredentials(username, password)) {
       recordFailedAttempt(ipKey);
-      res.status(401).json({ error: 'Incorrect Shop Sync PIN.' });
+      res.status(401).json({
+        error: isUsernameRequired()
+          ? 'Incorrect username or password.'
+          : 'Incorrect Shop Sync password / PIN.',
+      });
       return;
     }
 

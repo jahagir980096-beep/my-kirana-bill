@@ -429,6 +429,166 @@ export async function createBill(input: CreateBillInput): Promise<Bill> {
   return bill;
 }
 
+/**
+ * Safely updates an existing saved bill IN-PLACE:
+ * - Strictly preserves id, billNumber, billSequence, createdAt, and dateKey.
+ * - Sets updatedAt so offline backups and Shop Wi-Fi sync keep the edited version.
+ * - Recalculates subtotal, discount, VAT, roundOff, total, credit paid/due, and cash change.
+ * - NEVER deletes bills or alters bill numbering sequence.
+ */
+export async function updateBill(
+  billId: string,
+  input: CreateBillInput,
+): Promise<Bill> {
+  if (!billId || !billId.trim()) {
+    throw new Error('Bill ID is required to update a bill.');
+  }
+  if (!input.items || input.items.length === 0) {
+    throw new Error('Cannot save an edited bill with no items.');
+  }
+
+  await initDatabase();
+  const db = await getDatabase();
+  const existing = await db.get('bills', billId);
+  if (!existing) {
+    throw new Error('Original bill not found.');
+  }
+
+  const normalizedItems: BillLineItem[] = input.items.map((line) => ({
+    id: line.id || generateId('line'),
+    ...(line.itemId ? { itemId: line.itemId } : {}),
+    nameEn: line.nameEn.trim(),
+    nameNe: line.nameNe.trim(),
+    quantity: line.quantity,
+    quantityUnit: line.quantityUnit,
+    rate: roundCurrency(line.rate),
+    rateUnit: line.rateUnit,
+    ...(line.piecesPerBox && line.piecesPerBox > 0
+      ? { piecesPerBox: Math.round(line.piecesPerBox) }
+      : {}),
+    amount: roundCurrency(line.amount),
+    ...(line.isCustom ? { isCustom: true } : {}),
+  }));
+
+  const effectiveDiscountType = input.discountType ?? 'amount';
+  const effectiveDiscountValue =
+    input.discountValue !== undefined ? input.discountValue : input.discount;
+
+  const vatEnabled = Boolean(input.vatEnabled);
+  const vatRate = vatEnabled ? (input.vatRate ?? 13) : 0;
+  const calc = calculateBillTotalsWithTax(
+    normalizedItems,
+    effectiveDiscountValue,
+    effectiveDiscountType,
+    vatEnabled,
+    vatRate,
+    Boolean(input.roundToWhole),
+  );
+
+  const trimmedCustomerId = input.customerId?.trim();
+  const trimmedCustomerName = input.customerName?.trim();
+  const trimmedCustomerPhone = input.customerPhone?.trim();
+  const trimmedCustomerPanVat = input.customerPanVat?.trim();
+  const isCredit = input.paymentMethod === 'CREDIT';
+
+  const paidAmount = isCredit
+    ? roundCurrency(
+        Math.max(
+          0,
+          Math.min(
+            calc.total,
+            typeof input.paidAmount === 'number' && Number.isFinite(input.paidAmount)
+              ? input.paidAmount
+              : 0,
+          ),
+        ),
+      )
+    : undefined;
+  const dueAmount = isCredit
+    ? roundCurrency(Math.max(0, calc.total - (paidAmount ?? 0)))
+    : undefined;
+
+  const hasCashReceived =
+    !isCredit &&
+    typeof input.cashReceived === 'number' &&
+    Number.isFinite(input.cashReceived) &&
+    input.cashReceived > 0;
+  const normalizedCashReceived = hasCashReceived
+    ? roundCurrency(input.cashReceived!)
+    : undefined;
+  const normalizedChangeReturned = hasCashReceived
+    ? roundCurrency(
+        typeof input.changeReturned === 'number' && Number.isFinite(input.changeReturned)
+          ? Math.max(0, input.changeReturned)
+          : Math.max(0, (normalizedCashReceived ?? 0) - calc.total),
+      )
+    : undefined;
+  const normalizedReceivedCurrency =
+    hasCashReceived && (input.receivedCurrency === 'INR' || input.receivedCurrency === 'NPR')
+      ? input.receivedCurrency
+      : undefined;
+  const normalizedReceivedInr =
+    normalizedReceivedCurrency === 'INR' &&
+    typeof input.receivedInrAmount === 'number' &&
+    Number.isFinite(input.receivedInrAmount) &&
+    input.receivedInrAmount > 0
+      ? roundCurrency(input.receivedInrAmount)
+      : undefined;
+  const normalizedExchangeBatta =
+    normalizedReceivedCurrency === 'INR' &&
+    typeof input.exchangeBatta === 'number' &&
+    Number.isFinite(input.exchangeBatta)
+      ? roundCurrency(input.exchangeBatta)
+      : undefined;
+
+  const updatedBill: Bill = {
+    id: existing.id,
+    billNumber: existing.billNumber,
+    billSequence: existing.billSequence,
+    createdAt: existing.createdAt,
+    updatedAt: Math.max(Date.now(), (existing.updatedAt ?? 0) + 1),
+    dateKey: existing.dateKey,
+    items: normalizedItems,
+    subtotal: calc.subtotal,
+    discount: calc.discount,
+    ...(input.discountType ? { discountType: input.discountType } : {}),
+    ...(input.discountValue !== undefined ? { discountValue: input.discountValue } : {}),
+    ...(vatEnabled
+      ? {
+          vatEnabled: true,
+          vatRate: calc.vatRate,
+          taxableAmount: calc.taxableAmount,
+          vatAmount: calc.vatAmount,
+        }
+      : {}),
+    ...(calc.roundOff !== 0 ? { roundOff: calc.roundOff } : {}),
+    total: calc.total,
+    paymentMethod: input.paymentMethod,
+    ...(trimmedCustomerId ? { customerId: trimmedCustomerId } : {}),
+    ...(isCredit ? { paidAmount, dueAmount } : {}),
+    ...(normalizedCashReceived !== undefined
+      ? {
+          cashReceived: normalizedCashReceived,
+          changeReturned: normalizedChangeReturned ?? 0,
+        }
+      : {}),
+    ...(normalizedReceivedCurrency ? { receivedCurrency: normalizedReceivedCurrency } : {}),
+    ...(normalizedReceivedInr !== undefined
+      ? { receivedInrAmount: normalizedReceivedInr }
+      : {}),
+    ...(normalizedExchangeBatta !== undefined
+      ? { exchangeBatta: normalizedExchangeBatta }
+      : {}),
+    ...(trimmedCustomerName ? { customerName: trimmedCustomerName } : {}),
+    ...(trimmedCustomerPhone ? { customerPhone: trimmedCustomerPhone } : {}),
+    ...(trimmedCustomerPanVat ? { customerPanVat: trimmedCustomerPanVat } : {}),
+    language: input.language,
+  };
+
+  await db.put('bills', updatedBill);
+  return updatedBill;
+}
+
 function sortBillsNewestFirst(bills: Bill[]): Bill[] {
   return bills.sort(
     (a, b) => b.createdAt - a.createdAt || b.billSequence - a.billSequence,

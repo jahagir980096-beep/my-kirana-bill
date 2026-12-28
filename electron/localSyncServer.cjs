@@ -111,7 +111,14 @@ function mergeShopPayloads(existing, incoming) {
   }
   for (const bill of incoming.bills) {
     if (!bill || typeof bill.id !== 'string') continue;
-    if (!billById.has(bill.id) && !seenBillNumbers.has(bill.billNumber)) {
+    const prev = billById.get(bill.id);
+    if (prev) {
+      if ((bill.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
+        billById.set(bill.id, bill);
+      }
+      continue;
+    }
+    if (!seenBillNumbers.has(bill.billNumber)) {
       billById.set(bill.id, bill);
       if (bill.billNumber) seenBillNumbers.add(bill.billNumber);
     }
@@ -297,6 +304,22 @@ function createDesktopSyncHttpHandler(options = {}) {
     }
   }
 
+  function normalizeUsername(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.trim().toLowerCase();
+  }
+
+  function isValidUsername(raw) {
+    const cleaned = typeof raw === 'string' ? raw.trim() : '';
+    return cleaned.length >= 2 && cleaned.length <= 40;
+  }
+
+  function sha256Equal(a, b) {
+    const ha = crypto.createHash('sha256').update(String(a), 'utf8').digest();
+    const hb = crypto.createHash('sha256').update(String(b), 'utf8').digest();
+    return crypto.timingSafeEqual(ha, hb);
+  }
+
   function readStoredAuth() {
     try {
       if (!fs.existsSync(authFilePath)) return null;
@@ -308,7 +331,14 @@ function createDesktopSyncHttpHandler(options = {}) {
         raw.salt.length > 0 &&
         raw.hash.length > 0
       ) {
-        return raw;
+        return {
+          username: typeof raw.username === 'string' && raw.username.trim()
+            ? raw.username.trim().toLowerCase()
+            : '',
+          salt: raw.salt,
+          hash: raw.hash,
+          createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+        };
       }
       return null;
     } catch {
@@ -316,17 +346,27 @@ function createDesktopSyncHttpHandler(options = {}) {
     }
   }
 
-  function isPinConfigured() {
+  function isAuthConfigured() {
     return readStoredAuth() !== null;
   }
 
-  function verifyPin(candidate) {
+  function isUsernameRequired() {
+    const auth = readStoredAuth();
+    return Boolean(auth && auth.username);
+  }
+
+  function verifyCredentials(candidateUsername, candidatePassword) {
     const auth = readStoredAuth();
     if (!auth) return false;
-    const derived = crypto.scryptSync(candidate, auth.salt, 64);
+    const derived = crypto.scryptSync(candidatePassword, auth.salt, 64);
     const storedBuf = Buffer.from(auth.hash, 'hex');
-    if (derived.length !== storedBuf.length) return false;
-    return crypto.timingSafeEqual(derived, storedBuf);
+    const passOk =
+      derived.length === storedBuf.length && crypto.timingSafeEqual(derived, storedBuf);
+    if (!auth.username) {
+      return passOk;
+    }
+    const userOk = sha256Equal(normalizeUsername(candidateUsername), auth.username);
+    return userOk && passOk;
   }
 
   function issueToken() {
@@ -435,8 +475,8 @@ function createDesktopSyncHttpHandler(options = {}) {
   }
 
   function requireAuth(req, res) {
-    if (!isPinConfigured()) {
-      sendJson(res, 401, { error: 'Shop Sync PIN is not set yet. Set a PIN first.' });
+    if (!isAuthConfigured()) {
+      sendJson(res, 401, { error: 'Shop Sync account is not set up yet. Set Username & Password first.' });
       return false;
     }
     const authHeader = req.headers.authorization || '';
@@ -446,13 +486,13 @@ function createDesktopSyncHttpHandler(options = {}) {
     }
     const token = authHeader.slice('Bearer '.length).trim();
     if (!verifyToken(token)) {
-      sendJson(res, 401, { error: 'Session expired or invalid. Enter Shop Sync PIN again.' });
+      sendJson(res, 401, { error: 'Session expired or invalid. Sign in with Username & Password again.' });
       return false;
     }
     return true;
   }
 
-  return async (req, res) => {
+  const handler = async (req, res) => {
     const rawUrl = req.url || '/';
     const urlPath = rawUrl.split('?')[0] || '/';
 
@@ -475,10 +515,15 @@ function createDesktopSyncHttpHandler(options = {}) {
       if (req.method === 'GET' && route === '/info') {
         const port = getPort();
         const existing = readDiskPayload();
+        const configured = isAuthConfigured();
+        const usernameRequired = isUsernameRequired();
         sendJson(res, 200, {
           available: true,
           mode: 'desktop-embedded-lan',
-          pinConfigured: isPinConfigured(),
+          pinConfigured: configured,
+          authConfigured: configured,
+          usernameRequired,
+          legacyPinOnly: configured && !usernameRequired,
           envPinActive: false,
           dbExists: existing !== null,
           port,
@@ -488,10 +533,10 @@ function createDesktopSyncHttpHandler(options = {}) {
         return;
       }
 
-      if (req.method === 'POST' && route === '/setup-pin') {
-        if (isPinConfigured()) {
+      if (req.method === 'POST' && (route === '/setup-pin' || route === '/setup-account')) {
+        if (isAuthConfigured()) {
           sendJson(res, 409, {
-            error: 'Shop Sync PIN is already configured. Please unlock using your existing PIN.',
+            error: 'Shop Sync login is already configured. Please sign in with your existing Username & Password.',
           });
           return;
         }
@@ -502,18 +547,36 @@ function createDesktopSyncHttpHandler(options = {}) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid request.' });
           return;
         }
-        const pin = isRecord(body) && typeof body.pin === 'string' ? body.pin.trim() : '';
-        if (pin.length < 4 || pin.length > 20) {
-          sendJson(res, 400, { error: 'PIN must be between 4 and 20 characters.' });
+        const rawUser = isRecord(body) && typeof body.username === 'string' ? body.username : '';
+        const hasUserField = Boolean(rawUser.trim());
+        if (hasUserField && !isValidUsername(rawUser)) {
+          sendJson(res, 400, { error: 'Username must be between 2 and 40 characters.' });
+          return;
+        }
+        const password =
+          isRecord(body) && typeof body.password === 'string'
+            ? body.password.trim()
+            : isRecord(body) && typeof body.pin === 'string'
+              ? body.pin.trim()
+              : '';
+        if (password.length < 4 || password.length > 64) {
+          sendJson(res, 400, { error: 'Password must be between 4 and 64 characters.' });
           return;
         }
         try {
           ensureDirs();
           const salt = crypto.randomBytes(16).toString('hex');
-          const hash = crypto.scryptSync(pin, salt, 64).toString('hex');
+          const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+          const normalizedUser = hasUserField ? normalizeUsername(rawUser) : '';
+          const record = {
+            ...(normalizedUser ? { username: normalizedUser } : {}),
+            salt,
+            hash,
+            createdAt: new Date().toISOString(),
+          };
           fs.writeFileSync(
             authFilePath,
-            JSON.stringify({ salt, hash, createdAt: new Date().toISOString() }, null, 2),
+            JSON.stringify(record, null, 2),
             { encoding: 'utf8', flag: 'wx', mode: 0o600 },
           );
           const session = issueToken();
@@ -521,13 +584,56 @@ function createDesktopSyncHttpHandler(options = {}) {
             ok: true,
             token: session.token,
             expiresAt: session.expiresAt,
+            usernameRequired: Boolean(normalizedUser),
           });
         } catch (err) {
           if (err && err.code === 'EEXIST') {
-            sendJson(res, 409, { error: 'Shop Sync PIN was already configured.' });
+            sendJson(res, 409, { error: 'Shop Sync login was already configured.' });
             return;
           }
-          sendJson(res, 500, { error: 'Could not save Shop Sync PIN.' });
+          sendJson(res, 500, { error: 'Could not save Shop Sync credentials.' });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && route === '/upgrade-credentials') {
+        if (!requireAuth(req, res)) return;
+        let body;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid request.' });
+          return;
+        }
+        const rawUser = isRecord(body) && typeof body.username === 'string' ? body.username : '';
+        if (!isValidUsername(rawUser)) {
+          sendJson(res, 400, { error: 'Username must be between 2 and 40 characters.' });
+          return;
+        }
+        const password =
+          isRecord(body) && typeof body.password === 'string' ? body.password.trim() : '';
+        if (password.length < 4 || password.length > 64) {
+          sendJson(res, 400, { error: 'Password must be between 4 and 64 characters.' });
+          return;
+        }
+        try {
+          const salt = crypto.randomBytes(16).toString('hex');
+          const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+          atomicWriteJson(authFilePath, {
+            username: normalizeUsername(rawUser),
+            salt,
+            hash,
+            createdAt: new Date().toISOString(),
+          });
+          const session = issueToken();
+          sendJson(res, 200, {
+            ok: true,
+            token: session.token,
+            expiresAt: session.expiresAt,
+            usernameRequired: true,
+          });
+        } catch {
+          sendJson(res, 500, { error: 'Could not update Shop Sync login credentials.' });
         }
         return;
       }
@@ -536,12 +642,12 @@ function createDesktopSyncHttpHandler(options = {}) {
         const ipKey = req.socket.remoteAddress || 'local';
         if (!checkRateLimit(ipKey)) {
           sendJson(res, 429, {
-            error: 'Too many incorrect PIN attempts. Wait 5 minutes and try again.',
+            error: 'Too many incorrect login attempts. Wait 5 minutes and try again.',
           });
           return;
         }
-        if (!isPinConfigured()) {
-          sendJson(res, 400, { error: 'No Shop Sync PIN configured yet. Set a PIN first.' });
+        if (!isAuthConfigured()) {
+          sendJson(res, 400, { error: 'No Shop Sync login configured yet. Set Username & Password first.' });
           return;
         }
         let body;
@@ -551,10 +657,20 @@ function createDesktopSyncHttpHandler(options = {}) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid request.' });
           return;
         }
-        const pin = isRecord(body) && typeof body.pin === 'string' ? body.pin.trim() : '';
-        if (!pin || !verifyPin(pin)) {
+        const username = isRecord(body) && typeof body.username === 'string' ? body.username : '';
+        const password =
+          isRecord(body) && typeof body.password === 'string'
+            ? body.password.trim()
+            : isRecord(body) && typeof body.pin === 'string'
+              ? body.pin.trim()
+              : '';
+        if (!password || !verifyCredentials(username, password)) {
           recordFailedAttempt(ipKey);
-          sendJson(res, 401, { error: 'Incorrect Shop Sync PIN.' });
+          sendJson(res, 401, {
+            error: isUsernameRequired()
+              ? 'Incorrect username or password.'
+              : 'Incorrect Shop Sync password / PIN.',
+          });
           return;
         }
         clearFailedAttempts(ipKey);
@@ -638,6 +754,42 @@ function createDesktopSyncHttpHandler(options = {}) {
     res.statusCode = 404;
     res.end('Not found');
   };
+
+  handler.readCurrentShopData = () => {
+    const existing = readDiskPayload();
+    return {
+      ok: true,
+      data: existing,
+      stats: getStats(existing),
+    };
+  };
+
+  handler.mergeHostBackupPayload = (rawInput) => {
+    try {
+      const parsed =
+        typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput;
+      const incoming = validateIncomingPayload(parsed);
+      if (!incoming) {
+        return { ok: false, error: 'Invalid shop backup payload.' };
+      }
+      const existing = readDiskPayload();
+      const merged = mergeShopPayloads(existing, incoming);
+      atomicWriteJson(dbFilePath, merged);
+      writeDailyRollingBackup(merged);
+      return {
+        ok: true,
+        data: merged,
+        stats: getStats(merged),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Host disk sync failed.',
+      };
+    }
+  };
+
+  return handler;
 }
 
 async function startEmbeddedLocalSyncServer({ dataDir, staticDir, preferredPort = 3000 }) {
@@ -675,6 +827,8 @@ async function startEmbeddedLocalSyncServer({ dataDir, staticDir, preferredPort 
         port: boundPort,
         localUrl: `http://127.0.0.1:${boundPort}`,
         lanUrls: getLanUrls(boundPort),
+        mergeHostBackupPayload: handler.mergeHostBackupPayload,
+        readCurrentShopData: handler.readCurrentShopData,
         close: () =>
           new Promise((resolve) => {
             let settled = false;
