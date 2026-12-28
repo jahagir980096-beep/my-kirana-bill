@@ -146,41 +146,64 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download Windows EXE & Update artifacts
         uses: actions/download-artifact@v4
         with:
           name: windows-exe-and-update
-          path: release-assets
+          path: release-raw/windows
 
       - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
           name: android-apk
-          path: release-assets
+          path: release-raw/android
 
-      - name: List release assets
-        run: find release-assets -type f -exec ls -lh {} +
+      - name: Collect release files into flat folder
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          find release-raw -type f \( -name '*.exe' -o -name '*.apk' -o -name '*.zip' -o -name '*.sha256' \) -exec cp -v {} release-dist/ \;
+          echo "=== Staged release assets ==="
+          ls -lh release-dist/
+          ls release-dist/*.exe >/dev/null
+          ls release-dist/*.apk >/dev/null
 
-      - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.meta.outputs.tag }}
-          name: MY KIRANA BILL ${{ needs.meta.outputs.tag }} (Windows EXE + Android APK)
-          draft: false
-          prerelease: false
-          make_latest: true
-          overwrite_files: true
-          body: |
-            ## MY KIRANA BILL ${{ needs.meta.outputs.tag }} — Public Release
+      - name: Create or update GitHub Public Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VER: ${{ needs.meta.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## MY KIRANA BILL ${TAG} — Public Release
 
-            ### Downloads
-            - **Windows PC Setup Installer (`.exe`)**: `My-Kirana-Bill-Setup-${{ needs.meta.outputs.version }}.exe` — Full Windows installation wizard (Next → Choose Folder → Install → Desktop & Start Menu shortcuts).
-            - **Android Mobile App (`.apk`)**: `My-Kirana-Bill-${{ needs.meta.outputs.version }}.apk` — Offline Android POS with Bluetooth & LAN thermal printer support.
-            - **Offline Software Update (`.zip`)**: `My-Kirana-Bill-Update-${{ needs.meta.outputs.version }}.zip` — SHA-256 verified update package for Settings → Offline App Update.
+          ### Downloads
+          - **Windows PC Setup Installer (\`.exe\`)**: \`My-Kirana-Bill-Setup-${VER}.exe\` — Full Windows installation wizard (Next → Choose Folder → Install → Desktop & Start Menu shortcuts).
+          - **Android Mobile App (\`.apk\`)**: \`My-Kirana-Bill-${VER}.apk\` — Offline Android POS with Bluetooth & LAN thermal printer support.
+          - **Offline Software Update (\`.zip\`)**: \`My-Kirana-Bill-Update-${VER}.zip\` — SHA-256 verified update package for Settings → Offline App Update.
 
-            *(All existing bills, customers, items, and shop settings are preserved safely during updates.)*
-          files: |
-            release-assets/**/*.exe
-            release-assets/**/*.apk
-            release-assets/**/*.zip
-            release-assets/**/*.sha256
+          *(All existing bills, customers, items, and shop settings are preserved safely during updates.)*
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists — updating assets and notes..."
+            gh release edit "${TAG}" \
+              --title "MY KIRANA BILL ${TAG} (Windows EXE + Android APK)" \
+              --notes-file release-notes.md \
+              --draft=false \
+              --prerelease=false \
+              --latest
+            gh release upload "${TAG}" release-dist/* --clobber
+          else
+            echo "Creating new public release ${TAG} at ${TARGET_SHA}..."
+            gh release create "${TAG}" release-dist/* \
+              --target "${TARGET_SHA}" \
+              --title "MY KIRANA BILL ${TAG} (Windows EXE + Android APK)" \
+              --notes-file release-notes.md \
+              --latest
+          fi
