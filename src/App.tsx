@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, X } from 'lucide-react';
 import type {
   Bill,
@@ -28,6 +28,7 @@ import {
 } from './db/backupBundle';
 import {
   checkLocalSyncServer,
+  exchangeSyncPairingCode,
   isLocalSyncConnected,
   loginShopSyncAccount,
   scheduleLocalServerSync,
@@ -85,6 +86,8 @@ export function App() {
     }
   });
   const [closingBackupNotice, setClosingBackupNotice] = useState(false);
+  const [pairingFromUrl, setPairingFromUrl] = useState(false);
+  const autoPairHandledRef = useRef(false);
 
   const dismissSyncLoginModal = useCallback(() => {
     setSyncBannerHidden(true);
@@ -288,6 +291,48 @@ export function App() {
     };
   }, []);
 
+  // Auto-pair immediately when opened via Web Browser Link or Mobile QR: http://<PC-IP>:3000/?kirana_pair=<code>
+  useEffect(() => {
+    if (autoPairHandledRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('kirana_pair')?.trim();
+    if (!code) return;
+
+    autoPairHandledRef.current = true;
+    params.delete('kirana_pair');
+    const cleanQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    setPairingFromUrl(true);
+    void exchangeSyncPairingCode(code, window.location.origin)
+      .then(async (res) => {
+        if (res.ok) {
+          await loadAllData();
+          setSyncConnected(true);
+          setAutoSyncBanner(
+            tr(
+              language,
+              `Connected automatically via QR / Web Link! Loaded ${res.stats?.billsCount ?? 0} Bills & ${res.stats?.itemsCount ?? 0} Items.`,
+              `QR / वेब लिंकबाट सिधै जोडियो! ${res.stats?.billsCount ?? 0} बिल र ${res.stats?.itemsCount ?? 0} सामान लोड भयो।`,
+            ),
+          );
+        } else {
+          setSyncBannerError(
+            res.error ||
+              tr(
+                language,
+                'Pairing link expired or invalid. Generate a fresh QR / Web Link on the Shop PC.',
+                'यो लिंकको म्याद सकियो वा अमान्य छ। पसल PC बाट नयाँ QR / वेब लिंक बनाउनुहोस्।',
+              ),
+          );
+        }
+      })
+      .finally(() => {
+        setPairingFromUrl(false);
+      });
+  }, [language, loadAllData]);
+
   // Periodic two-way sync over Shop Wi-Fi (and local host IPC in Electron Desktop)
   useEffect(() => {
     const isElectronDesktop = Boolean(
@@ -483,6 +528,7 @@ export function App() {
       )}
 
       {!syncConnected &&
+        !pairingFromUrl &&
         !syncBannerHidden &&
         remoteSyncInfo?.available &&
         !(remoteSyncInfo.envPinActive && !remoteSyncInfo.usernameRequired) &&

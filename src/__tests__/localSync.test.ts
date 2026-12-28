@@ -510,9 +510,49 @@ describe('Local Disk & Shop Wi-Fi Sync Router', () => {
         headers: { Authorization: `Bearer ${token}` },
       });
       expect(pullRes.status).toBe(200);
+
+      // Instant QR / Web Browser Link pairing: create -> exchange -> pull works; replay rejected
+      const pairCreate = await fetch(`${embedded.localUrl}/api/local-sync/pair/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(pairCreate.status).toBe(200);
+      const pairData = await pairCreate.json();
+      expect(typeof pairData.code).toBe('string');
+      expect(pairData.pairUrl).toContain(`?kirana_pair=${pairData.code}`);
+
+      const { generateQrSvg } = await import('../utils/qrCodeGenerator');
+      const svg = generateQrSvg(pairData.pairUrl);
+      expect(svg).toContain('<svg');
+      expect(svg).toContain('<path');
+
+      const pairExchange = await fetch(`${embedded.localUrl}/api/local-sync/pair/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: pairData.code }),
+      });
+      expect(pairExchange.status).toBe(200);
+      const paired = await pairExchange.json();
+      expect(typeof paired.token).toBe('string');
+
+      // Reusing the same one-time code must be rejected
+      const replay = await fetch(`${embedded.localUrl}/api/local-sync/pair/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: pairData.code }),
+      });
+      expect(replay.status).toBe(401);
+
+      // Paired browser/mobile token can pull shop data immediately
+      const pairedPull = await fetch(`${embedded.localUrl}/api/local-sync/pull`, {
+        headers: { Authorization: `Bearer ${paired.token}` },
+      });
+      expect(pairedPull.status).toBe(200);
     } finally {
       await embedded.close();
     }
   });
 });
+
 

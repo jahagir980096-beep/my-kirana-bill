@@ -1,6 +1,6 @@
 {
   "name": "my-kirana-bill-desktop",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "description": "MY KIRANA BILL — Offline-First Nepal Grocery Shop Billing POS (Windows Desktop App)",
   "main": "main.cjs",

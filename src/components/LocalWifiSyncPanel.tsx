@@ -643,7 +643,7 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
         </div>
       )}
 
-      {/* QR Code Quick Connect (PC generates QR, Mobile scans & auto-connects — no IP/username typing needed!) */}
+      {/* Instant Connect: Mobile QR + Web Browser 1-Click Link (no IP/username typing needed!) */}
       <div
         data-testid="qr-pairing-section"
         className="p-4 rounded-xl bg-green-50 border-2 border-green-300 space-y-3"
@@ -654,8 +654,8 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
             <span>
               {tr(
                 language,
-                'Instant QR Code Connect (No IP / Username Needed!)',
-                'QR कोड स्क्यान गरी जोड्नुहोस् (IP र युजरनेम टाइप गर्नु पर्दैन!)',
+                'Instant Connect — Mobile QR & Web Browser Link',
+                'मोबाइल (QR) र वेब ब्राउजर (लिंक) बाट तुरुन्त जोड्नुहोस्',
               )}
             </span>
           </div>
@@ -671,8 +671,8 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
               >
                 <QrCode className="w-4 h-4" />
                 {pairCode
-                  ? tr(language, 'Refresh QR', 'नयाँ QR बनाउनुहोस्')
-                  : tr(language, 'Show QR for Mobile', 'मोबाइल जोड्न QR देखाउनुहोस्')}
+                  ? tr(language, 'Refresh QR & Link', 'नयाँ QR र लिंक बनाउनुहोस्')
+                  : tr(language, 'Show QR & Web Link', 'QR र वेब लिंक देखाउनुहोस्')}
               </button>
             )}
 
@@ -690,7 +690,7 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
           </div>
         </div>
 
-        {/* PC Side: Live QR Code Display */}
+        {/* PC Side: Live QR Code + 1-Click Web Browser Link Display */}
         {pairCode && (() => {
           const remainingSec = Math.max(0, Math.floor((pairExpiresAt - pairNow) / 1000));
           const expired = remainingSec <= 0;
@@ -705,14 +705,14 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
               {expired ? (
                 <div className="w-44 h-44 rounded-xl bg-slate-100 border border-slate-300 flex flex-col items-center justify-center p-3 text-center gap-2 shrink-0">
                   <span className="text-xs font-bold text-slate-700">
-                    {tr(language, 'QR Code Expired', 'QR कोडको म्याद सकियो')}
+                    {tr(language, 'QR & Link Expired', 'QR र लिंकको म्याद सकियो')}
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleGeneratePairingQr()}
                     className="px-3 py-1.5 rounded-lg bg-green-700 text-white text-xs font-bold"
                   >
-                    {tr(language, 'Generate New QR', 'नयाँ QR बनाउनुहोस्')}
+                    {tr(language, 'Generate New QR & Link', 'नयाँ QR र लिंक बनाउनुहोस्')}
                   </button>
                 </div>
               ) : (
@@ -727,17 +727,35 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
                 <p className="font-bold text-slate-900 text-sm">
                   {tr(
                     language,
-                    'Scan this QR with your Mobile Camera (same Wi-Fi):',
-                    'मोबाइलको Camera वा QR स्क्यानरबाट यो QR स्क्यान गर्नुहोस् (एउटै Wi-Fi मा):',
+                    'Connect Mobile OR Any Web Browser (Same Shop Wi-Fi):',
+                    'मोबाइल वा कुनै पनि वेब ब्राउजर जोड्नुहोस् (एउटै पसल Wi-Fi मा):',
                   )}
                 </p>
-                <p className="text-slate-600">
-                  {tr(
-                    language,
-                    'One-time secure code — no password is stored inside the QR. Opens & connects automatically!',
-                    'एक पटक मात्र चल्ने सुरक्षित कोड — QR मा पासवर्ड हुँदैन। स्क्यान गर्नासाथ सिधै जोडिन्छ!',
-                  )}
-                </p>
+                <ul className="space-y-1 text-slate-700 list-disc pl-4">
+                  <li>
+                    <strong>{tr(language, 'Mobile:', 'मोबाइल:')}</strong>{' '}
+                    {tr(
+                      language,
+                      'Scan this QR with your phone Camera — opens & syncs automatically.',
+                      'मोबाइलको Camera बाट यो QR स्क्यान गर्नुहोस् — सिधै खुलेर अटो सिङ्क हुन्छ।',
+                    )}
+                  </li>
+                  <li>
+                    <strong>{tr(language, 'Web Browser (2nd PC / Laptop Chrome / Edge):', 'वेब ब्राउजर (अर्को PC / Laptop Chrome / Edge):')}</strong>{' '}
+                    {tr(
+                      language,
+                      'Copy the one-time link below and open it in Chrome/Edge — connects automatically without typing any password!',
+                      'तलको एक-पटक चल्ने लिंक कपी गरेर Chrome/Edge मा खोल्नुहोस् — पासवर्ड नहाली सिधै जोडिन्छ!',
+                    )}
+                  </li>
+                </ul>
+
+                {!expired && (
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-800 break-all select-all">
+                    {fullPairUrl}
+                  </div>
+                )}
+
                 {serverInfo?.lanUrls && serverInfo.lanUrls.length > 1 && (
                   <select
                     value={base}
@@ -758,14 +776,17 @@ export function LocalWifiSyncPanel({ onDataSynced }: LocalWifiSyncPanelProps) {
                   <button
                     type="button"
                     onClick={() => void handleCopyUrl(fullPairUrl)}
-                    className="px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold inline-flex items-center gap-1"
+                    data-testid="copy-pair-link-btn"
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold inline-flex items-center gap-1.5"
                   >
                     {copiedUrl === fullPairUrl ? (
-                      <Check className="w-3.5 h-3.5 text-green-700" />
+                      <Check className="w-3.5 h-3.5 text-white" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    {tr(language, 'Copy Link', 'लिंक कपी')}
+                    {copiedUrl === fullPairUrl
+                      ? tr(language, 'Web Link Copied!', 'वेब लिंक कपी भयो!')
+                      : tr(language, 'Copy Web Browser Link', 'वेब ब्राउजर लिंक कपी गर्नुहोस्')}
                   </button>
                 </div>
               </div>
