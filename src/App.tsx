@@ -439,9 +439,11 @@ export function App() {
   if (loading) {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-12 h-12 rounded-2xl bg-green-700 text-white font-extrabold flex items-center justify-center text-xl mb-3">
-          MK
-        </div>
+        <img
+          src="./icon-192.png"
+          alt="MY KIRANA BILL"
+          className="w-16 h-16 rounded-full object-cover bg-white shadow-sm ring-1 ring-green-200 mb-3"
+        />
         <div className="font-bold text-slate-900 text-lg">MY KIRANA BILL</div>
         <div className="text-sm text-slate-500 mt-1">
           {tr(language, 'Loading offline POS...', 'अफलाइन बिलिङ खुल्दैछ...')}
@@ -552,6 +554,11 @@ export function App() {
                 <X className="w-5 h-5" />
               </button>
               <div className="space-y-1 text-center pr-6 pl-6">
+                <img
+                  src="./icon-192.png"
+                  alt="MY KIRANA BILL"
+                  className="w-14 h-14 mx-auto mb-2 rounded-full object-cover bg-white shadow-sm ring-1 ring-green-200"
+                />
                 <div className="text-lg font-extrabold text-slate-900">
                   {tr(language, 'MY KIRANA BILL — Shop Login', 'MY KIRANA BILL — पसल लगइन')}
                 </div>

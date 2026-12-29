@@ -2124,9 +2124,11 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-green-700 text-white flex items-center justify-center shrink-0">
-              <Info className="w-5 h-5" />
-            </span>
+            <img
+              src="./icon-192.png"
+              alt="MY KIRANA BILL"
+              className="w-11 h-11 rounded-full object-cover bg-white ring-1 ring-green-200 shrink-0"
+            />
             <div>
               <h2 className="font-extrabold text-slate-900 text-base">
                 {tr(language, 'About', 'सफ्टवेयर विवरण')} — {APP_DISPLAY_NAME}

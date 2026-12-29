@@ -4,7 +4,6 @@ import {
   Calculator,
   History,
   Settings,
-  Store,
   Users,
   Wifi,
   WifiOff,
@@ -50,9 +49,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onNavigate('dashboard')}
             className="flex items-center gap-1.5 sm:gap-2 text-left min-h-[38px] sm:min-h-[44px] lg:min-h-[36px] rounded-xl lg:rounded-lg px-1 sm:px-1.5 hover:bg-green-50 focus:outline-none focus:ring-2 focus:ring-green-600 min-w-0"
           >
-            <span className="w-8 h-8 sm:w-9 sm:h-9 lg:w-7 lg:h-7 rounded-xl lg:rounded-lg bg-green-700 text-white flex items-center justify-center shrink-0">
-              <Store className="w-4 h-4 sm:w-5 sm:h-5 lg:w-4 lg:h-4" />
-            </span>
+            <img
+              src="./icon-192.png"
+              alt="MY KIRANA BILL"
+              className="w-8 h-8 sm:w-9 sm:h-9 lg:w-8 lg:h-8 rounded-full object-cover bg-white ring-1 ring-green-200 shrink-0"
+            />
             <span className={`${!isHome ? 'hidden sm:block' : 'block'} min-w-0 truncate`}>
               <span className="block font-extrabold text-xs sm:text-lg lg:text-sm tracking-tight text-slate-900 leading-tight truncate">
                 MY KIRANA BILL

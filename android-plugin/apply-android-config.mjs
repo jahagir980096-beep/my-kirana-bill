@@ -209,9 +209,55 @@ function updateAndroidVersion() {
   }
 }
 
+function updateAndroidIcons() {
+  const iconsSrcRoot = path.join(__dirname, 'icons');
+  const resRoot = path.join(androidRoot, 'app', 'src', 'main', 'res');
+  if (!fs.existsSync(iconsSrcRoot) || !fs.existsSync(resRoot)) {
+    return;
+  }
+
+  let copiedCount = 0;
+  for (const entry of fs.readdirSync(iconsSrcRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('mipmap-')) continue;
+    const srcDir = path.join(iconsSrcRoot, entry.name);
+    const destDir = path.join(resRoot, entry.name);
+    fs.mkdirSync(destDir, { recursive: true });
+    for (const file of fs.readdirSync(srcDir)) {
+      if (!file.endsWith('.png')) continue;
+      fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
+      copiedCount += 1;
+    }
+  }
+
+  // Ensure adaptive icon background matches the white logo ring cleanly
+  const valuesDir = path.join(resRoot, 'values');
+  const bgXmlPath = path.join(valuesDir, 'ic_launcher_background.xml');
+  fs.mkdirSync(valuesDir, { recursive: true });
+  const whiteBgXml = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n`;
+  if (fs.existsSync(bgXmlPath)) {
+    const existing = fs.readFileSync(bgXmlPath, 'utf8');
+    if (/<color name="ic_launcher_background">[^<]*<\/color>/.test(existing)) {
+      const updated = existing.replace(
+        /<color name="ic_launcher_background">[^<]*<\/color>/,
+        '<color name="ic_launcher_background">#FFFFFF</color>'
+      );
+      if (updated !== existing) {
+        fs.writeFileSync(bgXmlPath, updated, 'utf8');
+      }
+    } else {
+      fs.writeFileSync(bgXmlPath, whiteBgXml, 'utf8');
+    }
+  } else {
+    fs.writeFileSync(bgXmlPath, whiteBgXml, 'utf8');
+  }
+
+  console.log(`Updated Android launcher icons (${copiedCount} PNG files) and white adaptive background.`);
+}
+
 ensureAndroidPlatformExists();
 copyThermalPrinterPlugin();
 updateMainActivity();
 updateAndroidManifest();
 updateAndroidVersion();
+updateAndroidIcons();
 console.log('Android Capacitor thermal printer configuration applied successfully.');
