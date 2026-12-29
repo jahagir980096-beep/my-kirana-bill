@@ -31,7 +31,7 @@ export const CURRENCY_EXCHANGE_STORAGE_KEY = 'kirana_currency_exchange_v1';
 export const CURRENCY_EXCHANGE_EVENT = 'kirana-currency-exchange-updated';
 
 export const DEFAULT_EXCHANGE_SETTINGS: CurrencyExchangeSettings = {
-  baseRate: 1.5,
+  baseRate: 1.6,
   battaPer100: 6,
   battaMode: 'add',
 };

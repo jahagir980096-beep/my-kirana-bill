@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('kiranaDesktop', {
   getUpdateStatus: () => ipcRenderer.invoke('kirana:getUpdateStatus'),
   selectZipUpdate: () => ipcRenderer.invoke('kirana:selectZipUpdate'),
   applyZipUpdate: (token) => ipcRenderer.invoke('kirana:applyZipUpdate', { token }),
+  checkOnlineUpdate: () => ipcRenderer.invoke('kirana:checkOnlineUpdate'),
+  downloadAndApplyOnlineUpdate: (payload) =>
+    ipcRenderer.invoke('kirana:downloadAndApplyOnlineUpdate', payload),
   rollbackAppUpdate: () => ipcRenderer.invoke('kirana:rollbackAppUpdate'),
   selectExeUpdate: () => ipcRenderer.invoke('kirana:selectExeUpdate'),
   launchExeUpdate: (token) => ipcRenderer.invoke('kirana:launchExeUpdate', { token }),

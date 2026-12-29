@@ -6,6 +6,29 @@ export const APP_VERSION = '1.0.9';
 export const CREATOR_NAME = 'Jahagir';
 export const CREATOR_PHONE = '+9779800961009';
 export const CREATOR_PHONE_DIGITS = '9779800961009';
+export const GITHUB_REPO = 'jahagir980096-beep/my-kirana-bill';
+export const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
+
+export interface OnlineUpdateCheckResult {
+  ok: boolean;
+  updateAvailable: boolean;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseName?: string;
+  releaseNotes?: string;
+  publishedAt?: string;
+  htmlUrl?: string;
+  zipAssetUrl?: string;
+  zipAssetName?: string;
+  zipAssetSize?: number;
+  sha256AssetUrl?: string;
+  exeAssetUrl?: string;
+  exeAssetName?: string;
+  apkAssetUrl?: string;
+  apkAssetName?: string;
+  error?: string;
+}
 
 export interface UpdateManifest {
   app: string;
@@ -91,6 +114,15 @@ export interface KiranaDesktopUpdateBridge {
     version?: string;
     error?: string;
   }>;
+  checkOnlineUpdate?: () => Promise<OnlineUpdateCheckResult>;
+  downloadAndApplyOnlineUpdate?: (payload: {
+    zipAssetUrl: string;
+    sha256AssetUrl?: string;
+  }) => Promise<{
+    ok: boolean;
+    version?: string;
+    error?: string;
+  }>;
   rollbackAppUpdate?: () => Promise<{
     ok: boolean;
     revertedTo?: string;
@@ -106,6 +138,7 @@ export interface KiranaDesktopUpdateBridge {
     error?: string;
   }>;
   openBackupFolder?: () => Promise<{ ok: boolean; error?: string }>;
+  openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function getDesktopUpdateBridge(): KiranaDesktopUpdateBridge | null {
@@ -113,6 +146,106 @@ export function getDesktopUpdateBridge(): KiranaDesktopUpdateBridge | null {
   const bridge = (window as unknown as { kiranaDesktop?: KiranaDesktopUpdateBridge })
     .kiranaDesktop;
   return bridge && bridge.isDesktop ? bridge : null;
+}
+
+/**
+ * Checks GitHub Releases for a newer version of MY KIRANA BILL.
+ * Uses Electron IPC when running in Desktop EXE mode, otherwise falls back to fetch().
+ */
+export async function checkOnlineUpdate(
+  currentVersion = APP_VERSION,
+): Promise<OnlineUpdateCheckResult> {
+  const bridge = getDesktopUpdateBridge();
+  if (bridge?.checkOnlineUpdate) {
+    return bridge.checkOnlineUpdate();
+  }
+
+  try {
+    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        updateAvailable: false,
+        currentVersion,
+        error: `GitHub returned HTTP ${res.status}.`,
+      };
+    }
+    const release = (await res.json()) as {
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      published_at?: string;
+      html_url?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+    };
+    const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+    const latestVersion = tag.replace(/^v/i, '');
+    if (!isValidSemver(latestVersion)) {
+      return {
+        ok: false,
+        updateAvailable: false,
+        currentVersion,
+        error: 'Latest GitHub Release tag is not a valid semantic version.',
+      };
+    }
+
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const zipAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-Update-.*\.zip$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+    const shaAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-Update-.*\.zip\.sha256$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+    const exeAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-Setup-.*\.exe$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+    const apkAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-.*\.apk$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+
+    return {
+      ok: true,
+      updateAvailable: compareVersions(latestVersion, currentVersion) > 0,
+      currentVersion,
+      latestVersion,
+      releaseName: typeof release.name === 'string' ? release.name : tag,
+      releaseNotes: typeof release.body === 'string' ? release.body : '',
+      publishedAt: release.published_at,
+      htmlUrl: release.html_url || GITHUB_RELEASES_PAGE_URL,
+      zipAssetUrl: zipAsset?.browser_download_url,
+      zipAssetName: zipAsset?.name,
+      zipAssetSize: zipAsset?.size,
+      sha256AssetUrl: shaAsset?.browser_download_url,
+      exeAssetUrl: exeAsset?.browser_download_url,
+      exeAssetName: exeAsset?.name,
+      apkAssetUrl: apkAsset?.browser_download_url,
+      apkAssetName: apkAsset?.name,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      updateAvailable: false,
+      currentVersion,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Could not check online update. Please check internet connection.',
+    };
+  }
 }
 
 /**

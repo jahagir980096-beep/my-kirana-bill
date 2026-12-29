@@ -1822,7 +1822,7 @@ export async function autoRestoreFromSavedFolder(): Promise<AutoRestoreResult> {
       }
       if (hadSource) {
         return {
-          restored: true,
+          restored: totalBills > 0,
           source: 'folder',
           folderName: folderRes?.folderPath || 'Desktop Backups',
           billsRestored: totalBills,

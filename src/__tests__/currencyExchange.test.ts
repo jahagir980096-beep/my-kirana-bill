@@ -17,14 +17,14 @@ describe('NPR <-> INR Currency & Batta Exchange Math', () => {
     window.localStorage.removeItem(CURRENCY_EXCHANGE_STORAGE_KEY);
   });
 
-  it('defaults to 100 * 1.5 + 6 Batta = 156 NPR per ₹100 INR', () => {
+  it('defaults to 100 * 1.6 + 6 Batta = 166 NPR per ₹100 INR', () => {
     const defaults = loadExchangeSettings();
     expect(defaults).toEqual({
-      baseRate: 1.5,
+      baseRate: 1.6,
       battaPer100: 6,
       battaMode: 'add',
     });
-    expect(getEffectiveNprPer100Inr(defaults)).toBe(156);
+    expect(getEffectiveNprPer100Inr(defaults)).toBe(166);
   });
 
   it('persists one-time rate and Batta settings in localStorage', () => {

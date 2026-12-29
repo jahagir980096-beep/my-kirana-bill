@@ -127,15 +127,15 @@ export function App() {
       // Warm synchronous emergency backup cache right after load
       void refreshCachedBackupPayload().catch(() => {});
 
-      if (autoRes?.restored) {
+      if (autoRes?.restored && autoRes.billsRestored > 0) {
         setAutoSyncBanner(
           tr(
             loadedSettings.defaultLanguage,
-            `Auto-restored from "${autoRes.folderName}": ${autoRes.billsRestored} new bills, ${autoRes.itemsRestored} items synced.`,
-            `"${autoRes.folderName}" बाट अटो-रिस्टोर भयो: ${autoRes.billsRestored} नयाँ बिल, ${autoRes.itemsRestored} सामान।`,
+            `Auto-restored from "${autoRes.folderName}": ${autoRes.billsRestored} new bills restored.`,
+            `"${autoRes.folderName}" बाट अटो-रिस्टोर भयो: ${autoRes.billsRestored} नयाँ बिल सुरक्षित भए।`,
           ),
         );
-      } else if (emergencyRes?.restored) {
+      } else if (emergencyRes?.restored && emergencyRes.billsRestored > 0) {
         setAutoSyncBanner(
           tr(
             loadedSettings.defaultLanguage,

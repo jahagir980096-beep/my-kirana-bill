@@ -6,6 +6,7 @@ import {
   formatNPR,
   formatQuantity,
   formatTimeHHMM,
+  toLocalDateKey,
 } from '../utils/formatters';
 import { formatDualDate } from '../utils/nepaliDate';
 import { BillReceiptModal } from '../components/BillReceiptModal';
@@ -37,13 +38,30 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
   const { language } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [dateQuickFilter, setDateQuickFilter] = useState<'ALL' | 'TODAY' | 'YESTERDAY'>('ALL');
   const [paymentFilter, setPaymentFilter] = useState<PaymentMethod | 'ALL'>('ALL');
   const [selectedBill, setSelectedBill] = useState<Bill | null>(null);
+
+  const { todayKey, yesterdayKey } = useMemo(() => {
+    const now = new Date();
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    return {
+      todayKey: toLocalDateKey(now),
+      yesterdayKey: toLocalDateKey(yest),
+    };
+  }, []);
+
+  const activeDateKey = useMemo(() => {
+    if (dateFilter) return dateFilter;
+    if (dateQuickFilter === 'TODAY') return todayKey;
+    if (dateQuickFilter === 'YESTERDAY') return yesterdayKey;
+    return '';
+  }, [dateFilter, dateQuickFilter, todayKey, yesterdayKey]);
 
   const filteredBills = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return bills.filter((bill) => {
-      if (dateFilter && bill.dateKey !== dateFilter) return false;
+      if (activeDateKey && bill.dateKey !== activeDateKey) return false;
       if (paymentFilter !== 'ALL' && bill.paymentMethod !== paymentFilter) return false;
       if (!q) return true;
       return (
@@ -56,7 +74,37 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
         )
       );
     });
-  }, [bills, searchQuery, dateFilter, paymentFilter]);
+  }, [bills, searchQuery, activeDateKey, paymentFilter]);
+
+  const groupedBills = useMemo(() => {
+    const map = new Map<string, Bill[]>();
+    for (const bill of filteredBills) {
+      const key = bill.dateKey || toLocalDateKey(bill.createdAt);
+      const list = map.get(key);
+      if (list) {
+        list.push(bill);
+      } else {
+        map.set(key, [bill]);
+      }
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([dateKey, groupItems]) => {
+        const sortedItems = [...groupItems].sort((a, b) => b.createdAt - a.createdAt);
+        const groupTotal = sortedItems.reduce((sum, b) => sum + (b.total || 0), 0);
+        const dual = formatDualDate(dateKey);
+        const isToday = dateKey === todayKey;
+        const isYesterday = dateKey === yesterdayKey;
+        return {
+          dateKey,
+          bills: sortedItems,
+          total: groupTotal,
+          dual,
+          isToday,
+          isYesterday,
+        };
+      });
+  }, [filteredBills, todayKey, yesterdayKey]);
 
   return (
     <main className="max-w-4xl mx-auto px-3 sm:px-4 py-5 space-y-4">
@@ -109,16 +157,22 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
             <input
               type="date"
               value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
+              onChange={(e) => {
+                setDateFilter(e.target.value);
+                if (e.target.value) setDateQuickFilter('ALL');
+              }}
               data-testid="bill-history-date-filter"
               aria-label={tr(language, 'Filter by date', 'मिति अनुसार छान्नुहोस्')}
               className="w-full min-h-[48px] pl-9 pr-3 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white text-sm font-medium"
             />
           </div>
-          {dateFilter && (
+          {(dateFilter || dateQuickFilter !== 'ALL') && (
             <button
               type="button"
-              onClick={() => setDateFilter('')}
+              onClick={() => {
+                setDateFilter('');
+                setDateQuickFilter('ALL');
+              }}
               className="min-h-[48px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs whitespace-nowrap"
             >
               {tr(language, 'All Dates', 'सबै मिति')}
@@ -127,11 +181,46 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
         </div>
       </div>
 
-      {dateFilter && (() => {
-        const filterDual = formatDualDate(dateFilter);
+      {/* Quick Date Filter Pills: All / Today / Yesterday */}
+      <div className="flex flex-wrap items-center gap-1.5" data-testid="history-date-quick-filters">
+        {([
+          { id: 'ALL', labelEn: 'All Dates', labelNe: 'सबै मिति' },
+          { id: 'TODAY', labelEn: 'Today (आज)', labelNe: 'आज (Today)' },
+          { id: 'YESTERDAY', labelEn: 'Yesterday (हिजो)', labelNe: 'हिजो (Yesterday)' },
+        ] as const).map((opt) => {
+          const active = !dateFilter && dateQuickFilter === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setDateFilter('');
+                setDateQuickFilter(opt.id);
+              }}
+              data-testid={`history-date-${opt.id}`}
+              className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold border transition-colors ${
+                active
+                  ? 'bg-emerald-800 text-white border-emerald-800'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-600'
+              }`}
+            >
+              {tr(language, opt.labelEn, opt.labelNe)}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeDateKey && (() => {
+        const filterDual = formatDualDate(activeDateKey);
         return (
           <div className="text-xs font-semibold text-green-900 bg-green-50 border border-green-200 rounded-xl px-3 py-1.5 inline-flex flex-wrap items-center gap-2">
-            <span>{tr(language, 'Selected Date:', 'छानिएको मिति:')}</span>
+            <span>
+              {activeDateKey === todayKey
+                ? tr(language, 'Today:', 'आज:')
+                : activeDateKey === yesterdayKey
+                  ? tr(language, 'Yesterday:', 'हिजो:')
+                  : tr(language, 'Selected Date:', 'छानिएको मिति:')}
+            </span>
             <span>
               {language === 'ne' ? filterDual.lineNe : filterDual.lineEn}
             </span>
@@ -167,7 +256,7 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
         })}
       </div>
 
-      {/* Bills List (NO delete button to guarantee old bills are never wiped) */}
+      {/* Bills List Grouped by Date (NO delete button to guarantee old bills are never wiped) */}
       {filteredBills.length === 0 ? (
         <div className="rounded-2xl bg-white border border-dashed border-slate-300 p-10 text-center space-y-2">
           <ReceiptText className="w-10 h-10 text-slate-400 mx-auto" />
@@ -178,8 +267,57 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
           </p>
         </div>
       ) : (
-        <div className="space-y-2.5">
-          {filteredBills.map((bill) => (
+        <div className="space-y-5">
+          {groupedBills.map((group) => {
+            const headingLabel = group.isToday
+              ? tr(language, 'Today (आज)', 'आज (Today)')
+              : group.isYesterday
+                ? tr(language, 'Yesterday (हिजो)', 'हिजो (Yesterday)')
+                : language === 'ne'
+                  ? group.dual.lineNe
+                  : group.dual.lineEn;
+            const dateSubLabel =
+              group.isToday || group.isYesterday
+                ? language === 'ne'
+                  ? group.dual.lineNe
+                  : group.dual.lineEn
+                : '';
+            return (
+              <section key={group.dateKey} data-testid={`history-group-${group.dateKey}`} className="space-y-2.5">
+                <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-100/95 backdrop-blur border border-slate-200 shadow-2xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-xs sm:text-sm font-extrabold ${
+                        group.isToday
+                          ? 'text-green-800'
+                          : group.isYesterday
+                            ? 'text-amber-800'
+                            : 'text-slate-900'
+                      }`}
+                    >
+                      {headingLabel}
+                    </span>
+                    {dateSubLabel && (
+                      <span className="text-[11px] sm:text-xs font-medium text-slate-600">
+                        — {dateSubLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700">
+                      {group.bills.length}{' '}
+                      {group.bills.length === 1
+                        ? tr(language, 'bill', 'बिल')
+                        : tr(language, 'bills', 'बिलहरू')}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-green-700 text-white font-mono">
+                      {formatNPR(group.total)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {group.bills.map((bill) => (
             <div
               key={bill.id}
               className="rounded-2xl bg-white border-2 border-slate-200 hover:border-green-600 shadow-2xs flex flex-col sm:flex-row sm:items-stretch overflow-hidden"
@@ -300,8 +438,12 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
                   <span>{tr(language, 'Edit', 'एडिट')}</span>
                 </button>
               )}
-            </div>
-          ))}
+                  </div>
+                ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
 

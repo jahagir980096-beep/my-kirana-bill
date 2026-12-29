@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const https = require('node:https');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
@@ -10,6 +11,10 @@ const APP_TITLE = 'MY KIRANA BILL';
 const APP_ID = 'MY_KIRANA_BILL';
 const MAX_ZIP_ENTRIES = 1000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 80 * 1024 * 1024; // 80 MB safety cap
+const GITHUB_REPO = 'jahagir980096-beep/my-kirana-bill';
+const GITHUB_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
+const MAX_ONLINE_ZIP_BYTES = 60 * 1024 * 1024; // 60 MB safety cap for online update download
 
 // Keep userData directory stable so IndexedDB (my-kirana-bill-db) persists
 // permanently across launches and updates.
@@ -37,7 +42,8 @@ function isAllowedExternalUrl(rawUrl) {
         host === 'wa.me' ||
         host === 'api.whatsapp.com' ||
         host === 'web.whatsapp.com' ||
-        host === 'www.whatsapp.com'
+        host === 'www.whatsapp.com' ||
+        host === 'github.com'
       );
     }
     return false;
@@ -793,19 +799,95 @@ ipcMain.handle('kirana:selectZipUpdate', async () => {
   }
 });
 
-ipcMain.handle('kirana:applyZipUpdate', async (_event, payload = {}) => {
-  const token = typeof payload.token === 'string' ? payload.token : '';
-  const pending = pendingUpdateTokens.get(token);
-  if (!pending || pending.kind !== 'zip') {
-    return { ok: false, error: 'Update verification expired. Please select the ZIP file again.' };
+function isAllowedGithubAssetUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'api.github.com' ||
+      host === 'github.com' ||
+      host === 'objects.githubusercontent.com' ||
+      host === 'release-assets.githubusercontent.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
   }
-  pendingUpdateTokens.delete(token);
+}
 
+function httpsFetchBuffer(rawUrl, options = {}, redirectCount = 0) {
+  const maxBytes = options.maxBytes || MAX_ONLINE_ZIP_BYTES;
+  const timeoutMs = options.timeoutMs || 25000;
+  const maxRedirects = 5;
+
+  return new Promise((resolve, reject) => {
+    if (!isAllowedGithubAssetUrl(rawUrl)) {
+      reject(new Error('Blocked non-GitHub update URL for security.'));
+      return;
+    }
+
+    const req = https.get(
+      rawUrl,
+      {
+        headers: {
+          'User-Agent': 'MY-KIRANA-BILL-Updater',
+          Accept: options.accept || '*/*',
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (
+          (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) &&
+          res.headers.location
+        ) {
+          res.resume();
+          if (redirectCount >= maxRedirects) {
+            reject(new Error('Too many redirects while contacting GitHub Releases.'));
+            return;
+          }
+          const nextUrl = new URL(res.headers.location, rawUrl).toString();
+          resolve(httpsFetchBuffer(nextUrl, options, redirectCount + 1));
+          return;
+        }
+
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(new Error(`GitHub returned HTTP ${status}.`));
+          return;
+        }
+
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > maxBytes) {
+            req.destroy();
+            reject(new Error('Downloaded update exceeds maximum allowed size.'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => resolve(Buffer.concat(chunks)));
+        res.on('error', (err) => reject(err));
+      },
+    );
+
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('Connection timed out while checking GitHub Releases.'));
+    });
+    req.on('error', (err) => reject(err));
+  });
+}
+
+function installVerifiedZipFromDisk(filePath, expectedSha256 = null) {
   let stagingDir = null;
   try {
     const currentVersion = getEffectiveAppVersion();
     const { inspection, entries, manifest, prefix } = inspectZipBufferOnDisk(
-      pending.filePath,
+      filePath,
       currentVersion,
     );
     if (!inspection.valid || !entries || !manifest) {
@@ -814,10 +896,13 @@ ipcMain.handle('kirana:applyZipUpdate', async (_event, payload = {}) => {
         error: inspection.errors[0] || 'ZIP update verification failed.',
       };
     }
-    if (inspection.sha256 !== pending.sha256) {
+    if (
+      expectedSha256 &&
+      inspection.sha256.toLowerCase() !== expectedSha256.trim().toLowerCase()
+    ) {
       return {
         ok: false,
-        error: 'ZIP file changed on disk after verification. Aborting for safety.',
+        error: 'ZIP SHA-256 verification failed. Aborting update for safety.',
       };
     }
 
@@ -885,8 +970,147 @@ ipcMain.handle('kirana:applyZipUpdate', async (_event, payload = {}) => {
     }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to install offline ZIP update.',
+      error: err instanceof Error ? err.message : 'Failed to install ZIP update.',
     };
+  }
+}
+
+ipcMain.handle('kirana:applyZipUpdate', async (_event, payload = {}) => {
+  const token = typeof payload.token === 'string' ? payload.token : '';
+  const pending = pendingUpdateTokens.get(token);
+  if (!pending || pending.kind !== 'zip') {
+    return { ok: false, error: 'Update verification expired. Please select the ZIP file again.' };
+  }
+  pendingUpdateTokens.delete(token);
+  return installVerifiedZipFromDisk(pending.filePath, pending.sha256);
+});
+
+ipcMain.handle('kirana:checkOnlineUpdate', async () => {
+  const currentVersion = getEffectiveAppVersion();
+  try {
+    const rawBuf = await httpsFetchBuffer(GITHUB_LATEST_RELEASE_URL, {
+      accept: 'application/vnd.github+json',
+      maxBytes: 2 * 1024 * 1024,
+      timeoutMs: 15000,
+    });
+    const release = JSON.parse(rawBuf.toString('utf8'));
+    const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+    const latestVersion = tag.replace(/^v/i, '');
+    if (!isValidSemver(latestVersion)) {
+      return {
+        ok: false,
+        currentVersion,
+        updateAvailable: false,
+        error: 'Latest GitHub Release tag is not a valid semantic version.',
+      };
+    }
+
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const zipAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-Update-.*\.zip$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+    const shaAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-Update-.*\.zip\.sha256$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+    const exeAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-Setup-.*\.exe$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+    const apkAsset = assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        /^My-Kirana-Bill-.*\.apk$/i.test(a.name) &&
+        typeof a?.browser_download_url === 'string',
+    );
+
+    const updateAvailable = compareSemver(latestVersion, currentVersion) > 0;
+    return {
+      ok: true,
+      updateAvailable,
+      currentVersion,
+      latestVersion,
+      releaseName: typeof release.name === 'string' ? release.name : tag,
+      releaseNotes: typeof release.body === 'string' ? release.body : '',
+      publishedAt: typeof release.published_at === 'string' ? release.published_at : undefined,
+      htmlUrl:
+        typeof release.html_url === 'string' ? release.html_url : GITHUB_RELEASES_PAGE_URL,
+      zipAssetUrl: zipAsset ? zipAsset.browser_download_url : undefined,
+      zipAssetName: zipAsset ? zipAsset.name : undefined,
+      zipAssetSize: zipAsset && typeof zipAsset.size === 'number' ? zipAsset.size : undefined,
+      sha256AssetUrl: shaAsset ? shaAsset.browser_download_url : undefined,
+      exeAssetUrl: exeAsset ? exeAsset.browser_download_url : undefined,
+      exeAssetName: exeAsset ? exeAsset.name : undefined,
+      apkAssetUrl: apkAsset ? apkAsset.browser_download_url : undefined,
+      apkAssetName: apkAsset ? apkAsset.name : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      currentVersion,
+      updateAvailable: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Could not check online update. Please check internet connection.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:downloadAndApplyOnlineUpdate', async (_event, payload = {}) => {
+  const zipAssetUrl = typeof payload.zipAssetUrl === 'string' ? payload.zipAssetUrl.trim() : '';
+  const sha256AssetUrl =
+    typeof payload.sha256AssetUrl === 'string' ? payload.sha256AssetUrl.trim() : '';
+
+  if (!zipAssetUrl || !isAllowedGithubAssetUrl(zipAssetUrl)) {
+    return { ok: false, error: 'Invalid or missing GitHub Release update ZIP URL.' };
+  }
+
+  const tmpZipPath = path.join(getUpdatesRootDir(), `online-update-${Date.now()}.zip`);
+  try {
+    fs.mkdirSync(getUpdatesRootDir(), { recursive: true });
+    let expectedSha256 = null;
+    if (sha256AssetUrl && isAllowedGithubAssetUrl(sha256AssetUrl)) {
+      try {
+        const shaBuf = await httpsFetchBuffer(sha256AssetUrl, {
+          maxBytes: 4096,
+          timeoutMs: 12000,
+        });
+        const match = shaBuf.toString('utf8').trim().match(/^([a-fA-F0-9]{64})/);
+        if (match) expectedSha256 = match[1].toLowerCase();
+      } catch {
+        // Sidecar optional; manifest + per-file SHA-256 checks still run inside installVerifiedZipFromDisk
+      }
+    }
+
+    const zipBuf = await httpsFetchBuffer(zipAssetUrl, {
+      maxBytes: MAX_ONLINE_ZIP_BYTES,
+      timeoutMs: 60000,
+    });
+    fs.writeFileSync(tmpZipPath, zipBuf);
+
+    return installVerifiedZipFromDisk(tmpZipPath, expectedSha256);
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to download and install online update.',
+    };
+  } finally {
+    try {
+      if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath);
+    } catch {
+      // non-fatal cleanup
+    }
   }
 });
 

@@ -61,12 +61,15 @@ import {
   CREATOR_NAME,
   CREATOR_PHONE,
   CREATOR_PHONE_DIGITS,
+  GITHUB_RELEASES_PAGE_URL,
+  checkOnlineUpdate,
   formatBytes,
   getDesktopUpdateBridge,
   inspectExeUpdateFile,
   inspectZipUpdateFile,
   type DesktopUpdateStatus,
   type ExeUpdateInspection,
+  type OnlineUpdateCheckResult,
   type ZipUpdateInspection,
 } from '../utils/offlineUpdater';
 import type { AppPage } from '../components/uiHelpers';
@@ -134,6 +137,9 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
   >(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [onlineUpdate, setOnlineUpdate] = useState<OnlineUpdateCheckResult | null>(null);
+  const [checkingOnline, setCheckingOnline] = useState(false);
+  const [downloadingOnline, setDownloadingOnline] = useState(false);
   const [updateMsg, setUpdateMsg] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
@@ -900,6 +906,92 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
       });
     } finally {
       setApplyingUpdate(false);
+    }
+  };
+
+  const handleCheckOnlineUpdate = async () => {
+    setCheckingOnline(true);
+    setUpdateMsg(null);
+    try {
+      const res = await checkOnlineUpdate(currentAppVersion);
+      if (!isMountedRef.current) return;
+      setOnlineUpdate(res);
+      if (!res.ok) {
+        setUpdateMsg({
+          type: 'error',
+          message:
+            res.error ||
+            tr(
+              language,
+              'Could not check online update. Check internet connection.',
+              'अनलाइन अपडेट जाँच गर्न सकिएन। इन्टरनेट जडान जाँच गर्नुहोस्।',
+            ),
+        });
+      } else if (res.updateAvailable) {
+        setUpdateMsg({
+          type: 'info',
+          message: tr(
+            language,
+            `New update v${res.latestVersion} is available!`,
+            `नयाँ अपडेट v${res.latestVersion} उपलब्ध छ!`,
+          ),
+        });
+      } else {
+        setUpdateMsg({
+          type: 'success',
+          message: tr(
+            language,
+            `You are already on the latest version (v${currentAppVersion}).`,
+            `तपाईं पहिले नै नवीनतम संस्करण (v${currentAppVersion}) मा हुनुहुन्छ।`,
+          ),
+        });
+      }
+    } finally {
+      if (isMountedRef.current) setCheckingOnline(false);
+    }
+  };
+
+  const handleDownloadAndApplyOnlineUpdate = async () => {
+    if (!desktopUpdater?.downloadAndApplyOnlineUpdate || !onlineUpdate?.zipAssetUrl) return;
+    setDownloadingOnline(true);
+    setUpdateMsg({
+      type: 'info',
+      message: tr(
+        language,
+        'Backing up data & downloading verified update...',
+        'डेटा ब्याकअप लिँदै र अपडेट डाउनलोड गर्दै...',
+      ),
+    });
+    try {
+      await flushAutoBackupNow('before-online-update');
+      const res = await desktopUpdater.downloadAndApplyOnlineUpdate({
+        zipAssetUrl: onlineUpdate.zipAssetUrl,
+        sha256AssetUrl: onlineUpdate.sha256AssetUrl,
+      });
+      if (!isMountedRef.current) return;
+      if (!res.ok) {
+        setUpdateMsg({
+          type: 'error',
+          message:
+            res.error ||
+            tr(
+              language,
+              'Online auto-update failed.',
+              'अनलाइन अटो-अपडेट सफल भएन।',
+            ),
+        });
+        return;
+      }
+      setUpdateMsg({
+        type: 'success',
+        message: tr(
+          language,
+          `Update v${res.version} installed! Restarting app...`,
+          `अपडेट v${res.version} इन्स्टल भयो! एप रिस्टार्ट हुँदैछ...`,
+        ),
+      });
+    } finally {
+      if (isMountedRef.current) setDownloadingOnline(false);
     }
   };
 
@@ -1726,6 +1818,106 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
             {updateMsg.message}
           </div>
         )}
+
+        <div
+          data-testid="online-update-panel"
+          className="rounded-xl border border-green-200 bg-green-50/60 p-3.5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold text-green-950">
+                {tr(
+                  language,
+                  'Online Auto-Update (GitHub Releases)',
+                  'अनलाइन अटो-अपडेट (GitHub Releases)',
+                )}
+              </div>
+              <p className="text-xs text-green-900/80">
+                {tr(
+                  language,
+                  'Check online for the latest release and auto-update in 1 click without losing bills.',
+                  'नयाँ संस्करण अनलाइन जाँच गरी पुराना बिल नहराई १ क्लिकमा अटो-अपडेट गर्नुहोस्।',
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleCheckOnlineUpdate}
+              disabled={checkingOnline || downloadingOnline || applyingUpdate}
+              data-testid="check-online-update-btn"
+              className="min-h-[42px] px-4 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shrink-0"
+            >
+              <RefreshCw className={`w-4 h-4 ${checkingOnline ? 'animate-spin' : ''}`} />
+              {checkingOnline
+                ? tr(language, 'Checking...', 'जाँच हुँदैछ...')
+                : tr(language, 'Check Online Update', 'अनलाइन अपडेट जाँच गर्नुहोस्')}
+            </button>
+          </div>
+
+          {onlineUpdate?.ok && onlineUpdate.updateAvailable && (
+            <div className="rounded-xl bg-white border border-green-300 p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-green-900 text-sm font-mono">
+                  v{onlineUpdate.currentVersion} → v{onlineUpdate.latestVersion}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-900 font-bold">
+                  {tr(language, 'New Update Ready', 'नयाँ अपडेट तयार')}
+                </span>
+              </div>
+              {onlineUpdate.releaseNotes && (
+                <pre className="whitespace-pre-wrap font-sans text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5 max-h-32 overflow-y-auto">
+                  {onlineUpdate.releaseNotes}
+                </pre>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {isDesktopMode && desktopUpdater?.downloadAndApplyOnlineUpdate && onlineUpdate.zipAssetUrl ? (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAndApplyOnlineUpdate}
+                    disabled={downloadingOnline || applyingUpdate}
+                    data-testid="apply-online-update-btn"
+                    className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    {downloadingOnline
+                      ? tr(language, 'Downloading & Updating...', 'डाउनलोड र अपडेट हुँदैछ...')
+                      : tr(language, 'Download & Auto-Update', 'डाउनलोड र अटो-अपडेट गर्नुहोस्')}
+                  </button>
+                ) : null}
+                <a
+                  href={onlineUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (isDesktopMode && desktopUpdater?.openExternalUrl) {
+                      e.preventDefault();
+                      void desktopUpdater.openExternalUrl(
+                        onlineUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL,
+                      );
+                    }
+                  }}
+                  className="min-h-[42px] px-3.5 rounded-xl border border-green-700 bg-white hover:bg-green-50 text-green-900 font-bold text-xs inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {tr(language, 'Open GitHub Release', 'GitHub Release खोल्नुहोस्')}
+                </a>
+              </div>
+            </div>
+          )}
+
+          {onlineUpdate?.ok && !onlineUpdate.updateAvailable && (
+            <div className="text-xs font-semibold text-green-900 flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-green-700 shrink-0" />
+              <span>
+                {tr(
+                  language,
+                  `App is up to date (v${currentAppVersion}).`,
+                  `एप नवीनतम संस्करण (v${currentAppVersion}) मा छ।`,
+                )}
+              </span>
+            </div>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
