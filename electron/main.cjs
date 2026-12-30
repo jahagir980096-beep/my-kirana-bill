@@ -823,7 +823,7 @@ function httpsFetchBuffer(rawUrl, options = {}, redirectCount = 0) {
 
   return new Promise((resolve, reject) => {
     if (!isAllowedGithubAssetUrl(rawUrl)) {
-      reject(new Error('Blocked non-GitHub update URL for security.'));
+      reject(new Error('Blocked untrusted update URL for security.'));
       return;
     }
 
@@ -844,7 +844,7 @@ function httpsFetchBuffer(rawUrl, options = {}, redirectCount = 0) {
         ) {
           res.resume();
           if (redirectCount >= maxRedirects) {
-            reject(new Error('Too many redirects while contacting GitHub Releases.'));
+            reject(new Error('Too many redirects while checking for updates.'));
             return;
           }
           const nextUrl = new URL(res.headers.location, rawUrl).toString();
@@ -854,7 +854,7 @@ function httpsFetchBuffer(rawUrl, options = {}, redirectCount = 0) {
 
         if (status < 200 || status >= 300) {
           res.resume();
-          reject(new Error(`GitHub returned HTTP ${status}.`));
+          reject(new Error(`Update server returned HTTP ${status}.`));
           return;
         }
 
@@ -876,7 +876,7 @@ function httpsFetchBuffer(rawUrl, options = {}, redirectCount = 0) {
 
     req.on('timeout', () => {
       req.destroy();
-      reject(new Error('Connection timed out while checking GitHub Releases.'));
+      reject(new Error('Connection timed out while checking for updates.'));
     });
     req.on('error', (err) => reject(err));
   });
@@ -1001,7 +1001,7 @@ ipcMain.handle('kirana:checkOnlineUpdate', async () => {
         ok: false,
         currentVersion,
         updateAvailable: false,
-        error: 'Latest GitHub Release tag is not a valid semantic version.',
+        error: 'Could not verify the latest update version.',
       };
     }
 
@@ -1070,7 +1070,7 @@ ipcMain.handle('kirana:downloadAndApplyOnlineUpdate', async (_event, payload = {
     typeof payload.sha256AssetUrl === 'string' ? payload.sha256AssetUrl.trim() : '';
 
   if (!zipAssetUrl || !isAllowedGithubAssetUrl(zipAssetUrl)) {
-    return { ok: false, error: 'Invalid or missing GitHub Release update ZIP URL.' };
+    return { ok: false, error: 'Invalid or missing update package URL.' };
   }
 
   const tmpZipPath = path.join(getUpdatesRootDir(), `online-update-${Date.now()}.zip`);

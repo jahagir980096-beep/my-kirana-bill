@@ -174,7 +174,7 @@ export async function checkOnlineUpdate(
         ok: false,
         updateAvailable: false,
         currentVersion,
-        error: `GitHub returned HTTP ${res.status}.`,
+        error: `Could not check for updates (HTTP ${res.status}).`,
       };
     }
     const release = (await res.json()) as {
@@ -192,7 +192,7 @@ export async function checkOnlineUpdate(
         ok: false,
         updateAvailable: false,
         currentVersion,
-        error: 'Latest GitHub Release tag is not a valid semantic version.',
+        error: 'Could not verify the latest update version.',
       };
     }
 

@@ -1859,22 +1859,22 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
 
         <div
           data-testid="online-update-panel"
-          className="rounded-xl border border-green-200 bg-green-50/60 p-3.5 space-y-3"
+          className="rounded-xl border border-green-200 bg-green-50/60 p-3.5 space-y-3 overflow-hidden"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1 basis-[200px]">
               <div className="text-sm font-bold text-green-950">
                 {tr(
                   language,
-                  'Online Auto-Update (GitHub Releases)',
-                  'अनलाइन अटो-अपडेट (GitHub Releases)',
+                  'Online Auto-Update',
+                  'अनलाइन अटो-अपडेट',
                 )}
               </div>
               <p className="text-xs text-green-900/80">
                 {tr(
                   language,
-                  'Check online for the latest release and auto-update in 1 click without losing bills.',
-                  'नयाँ संस्करण अनलाइन जाँच गरी पुराना बिल नहराई १ क्लिकमा अटो-अपडेट गर्नुहोस्।',
+                  'Check for the latest app update and install in 1 click without losing bills.',
+                  'नयाँ अपडेट जाँच गरी पुराना बिल नहराई १ क्लिकमा अपडेट गर्नुहोस्।',
                 )}
               </p>
             </div>
@@ -1883,12 +1883,12 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
               onClick={handleCheckOnlineUpdate}
               disabled={checkingOnline || downloadingOnline || applyingUpdate}
               data-testid="check-online-update-btn"
-              className="min-h-[42px] px-4 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shrink-0"
+              className="min-h-[42px] px-4 rounded-xl bg-green-700 hover:bg-green-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
             >
               <RefreshCw className={`w-4 h-4 ${checkingOnline ? 'animate-spin' : ''}`} />
               {checkingOnline
-                ? tr(language, 'Checking...', 'जाँच हुँदैछ...')
-                : tr(language, 'Check Online Update', 'अनलाइन अपडेट जाँच गर्नुहोस्')}
+                ? tr(language, 'Checking for updates...', 'अपडेट जाँच हुँदैछ...')
+                : tr(language, 'Check for Update', 'अपडेट जाँच गर्नुहोस्')}
             </button>
           </div>
 
@@ -1918,27 +1918,28 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
                   >
                     <Download className="w-4 h-4" />
                     {downloadingOnline
-                      ? tr(language, 'Downloading & Updating...', 'डाउनलोड र अपडेट हुँदैछ...')
-                      : tr(language, 'Download & Auto-Update', 'डाउनलोड र अटो-अपडेट गर्नुहोस्')}
+                      ? tr(language, 'Updating...', 'अपडेट हुँदैछ...')
+                      : tr(language, 'Update Now', 'अहिले अपडेट गर्नुहोस्')}
                   </button>
-                ) : null}
-                <a
-                  href={onlineUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    if (isDesktopMode && desktopUpdater?.openExternalUrl) {
-                      e.preventDefault();
-                      void desktopUpdater.openExternalUrl(
-                        onlineUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL,
-                      );
-                    }
-                  }}
-                  className="min-h-[42px] px-3.5 rounded-xl border border-green-700 bg-white hover:bg-green-50 text-green-900 font-bold text-xs inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {tr(language, 'Open GitHub Release', 'GitHub Release खोल्नुहोस्')}
-                </a>
+                ) : (
+                  <a
+                    href={onlineUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isDesktopMode && desktopUpdater?.openExternalUrl) {
+                        e.preventDefault();
+                        void desktopUpdater.openExternalUrl(
+                          onlineUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL,
+                        );
+                      }
+                    }}
+                    className="min-h-[42px] px-3.5 rounded-xl border border-green-700 bg-white hover:bg-green-50 text-green-900 font-bold text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {tr(language, 'Download Update', 'अपडेट डाउनलोड गर्नुहोस्')}
+                  </a>
+                )}
               </div>
             </div>
           )}
