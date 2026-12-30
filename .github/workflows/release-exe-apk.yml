@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.9 — leave blank to use package.json version)'
+        description: 'Release version (optional — leave blank to auto-bump version)'
         required: false
         default: ''
 
@@ -32,27 +32,69 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Compute version & tag
+      - name: Compute version & tag (auto-bump if already released)
         id: ver
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_VER: ${{ github.event.inputs.version }}
         run: |
-          PKG_VER=$(node -p "require('./package.json').version || '1.0.0'")
-          CLEAN_INPUT=$(printf '%s' "${INPUT_VER}" | tr -d '[:space:]')
-          if [ -n "${CLEAN_INPUT}" ]; then
-            VER="${CLEAN_INPUT#v}"
-            TAG="v${VER}"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-            VER="${TAG#v}"
-          else
-            VER="${PKG_VER}"
-            TAG="v${PKG_VER}"
-          fi
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Release version: ${VER} (tag: ${TAG})"
+          node <<'EOF'
+          const { execSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const parseVer = (raw) => {
+            const clean = String(raw || '').trim().replace(/^v/i, '').split('-')[0];
+            const parts = clean.split('.').map((n) => Number.parseInt(n, 10));
+            if (parts.length < 2 || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+            return [parts[0] ?? 1, parts[1] ?? 0, parts[2] ?? 0];
+          };
+          const cmpVer = (a, b) => {
+            for (let i = 0; i < 3; i += 1) {
+              if (a[i] !== b[i]) return a[i] - b[i];
+            }
+            return 0;
+          };
+          const fmt = (v) => `${v[0]}.${v[1]}.${v[2]}`;
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const pkgVer = parseVer(pkg.version) || [1, 0, 0];
+          const inputRaw = String(process.env.INPUT_VER || '').trim();
+          const ref = String(process.env.GITHUB_REF || '');
+
+          let chosen;
+          if (inputRaw) {
+            chosen = inputRaw.replace(/^v/i, '');
+          } else if (ref.startsWith('refs/tags/v')) {
+            chosen = ref.slice('refs/tags/v'.length);
+          } else {
+            let existing = [];
+            try {
+              const out = execSync('gh release list --limit 100 --json tagName', {
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'pipe'],
+              });
+              existing = JSON.parse(out).map((r) => parseVer(r.tagName)).filter(Boolean);
+            } catch (err) {
+              console.warn('Could not query existing GitHub releases, using package.json version:', err.message);
+            }
+
+            const highest = existing.reduce(
+              (best, cur) => (!best || cmpVer(cur, best) > 0 ? cur : best),
+              null,
+            );
+
+            if (!highest || cmpVer(pkgVer, highest) > 0) {
+              chosen = fmt(pkgVer);
+            } else {
+              chosen = fmt([highest[0], highest[1], highest[2] + 1]);
+            }
+          }
+
+          const tag = `v${chosen}`;
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${chosen}\ntag=${tag}\n`);
+          console.log(`Resolved release version: ${chosen} (tag: ${tag}, package.json: ${fmt(pkgVer)})`);
+          EOF
 
   build-windows-exe:
     name: Build Windows EXE (Setup + Portable) & Update ZIP
@@ -67,18 +109,18 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install web dependencies & build production bundle
+      - name: Sync version, install web dependencies & build production bundle
         shell: pwsh
         run: |
+          node -e "const fs=require('fs');const v=process.argv[1];for(const p of ['package.json','electron/package.json']){const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=v;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');}" "${{ needs.meta.outputs.version }}"
           npm install
           npm run build
           npm run build:update-zip -- "${{ needs.meta.outputs.version }}"
 
-      - name: Sync Electron app version & build Windows Setup Installer EXE
+      - name: Build Windows Setup Installer EXE
         shell: pwsh
         working-directory: electron
         run: |
-          node -e "const fs=require('fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');" "${{ needs.meta.outputs.version }}"
           npm install
           npm run build:win
 
@@ -111,8 +153,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies & build web bundle
+      - name: Sync version, install dependencies & build web bundle
         run: |
+          node -e "const fs=require('fs');const v=process.argv[1];for(const p of ['package.json','electron/package.json']){const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=v;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');}" "${{ needs.meta.outputs.version }}"
           npm install
           npm run build
 
@@ -190,11 +233,11 @@ jobs:
           - **Offline Software Update (\`.zip\`)**: \`My-Kirana-Bill-Update-${VER}.zip\` — SHA-256 verified update package for Settings → Offline App Update.
 
           ### What's New in ${TAG}
-          - **Instant Mobile QR & Web Browser Link Connect**: Generate a 1-time 5-minute QR Code & 1-click Web Browser Link on your Shop PC — scan on Mobile OR paste the link in Chrome/Edge on any 2nd PC/Laptop to auto-connect & load all shop data right on the Dashboard (zero password typing required).
-          - **Offline Nepal Address Selector**: Pick Province → District → Municipality/Gaunpalika → Ward (all 7 Provinces, 77 Districts, 753 Local Levels, and 6,743 Wards) with bilingual English + Nepali auto-fill inside Shop Settings.
-          - **Bhantabari Transliteration Fix**: Typing \`Bhantabari\`, \`Bhanta Bari\`, or \`Bhantabari, Sunsari\` now converts accurately to \`भान्टाबारी\` / \`भान्टाबारी, सुनसरी\`.
-          - **Windows Exit Dialog in Pure Nepali**: Replaced stray Hindi text with proper Nepali and fixed the \`Yes, Backup & Close\` button ampersand on Windows.
-          - **Buyer Shop / Customer PAN/VAT**, **A4 Shop Proprietor Name**, **Wholesale (Box) vs Retail (Piece)**, **Mobile Keyboard Fix**, and **Real-Screen How-to-Use HD Video**.
+          - **New My Kirana Nepal Logo Everywhere**: Updated logo across Website, PWA, Windows Desktop (\`.exe\`), Android APK (\`.apk\`), Top Bar, Splash Screen, Login Popup, and About card.
+          - **Shop Address Auto-Reset Fix**: Added \`updatedAt\` timestamp protection to Shop Settings, instant permanent save when clicking **Apply to Shop Address**, and stopped unnecessary 15-second background reloads from resetting form fields.
+          - **Calculator & NPR ↔ INR Batta Improvements**: Removed legacy \`1.5\` preset (defaulting to \`1.6\`, auto-migrating saved \`1.5\` while preserving your Batta), and opened the Rate & Batta panel expanded by default.
+          - **Forward Navigation Key**: Added **Forward (\`→\`)** button alongside Back (\`←\`) in the Top Bar with full history and \`Alt + ←\` / \`Alt + →\` keyboard shortcuts.
+          - **Mobile Date Input Layout Fix**: Fixed iOS/mobile date picker overlap on Bill History and Daily Sales Report.
 
           *(All existing bills, customers, items, and shop settings are preserved safely during updates.)*
           EOF
