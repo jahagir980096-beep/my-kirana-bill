@@ -701,7 +701,7 @@ export function App() {
                   )}
                   <button
                     type="button"
-                    onClick={() => handleNavigate('settings')}
+                    onClick={() => handleNavigate('shop-settings')}
                     className="min-h-[34px] px-2.5 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-100 text-emerald-900 font-bold text-xs"
                   >
                     {tr(language, 'Details', 'विवरण')}
