@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, X } from 'lucide-react';
+import { Download, Eye, EyeOff, X } from 'lucide-react';
 import type {
   Bill,
   Customer,
@@ -39,6 +39,12 @@ import {
 } from './db/localServerSync';
 import { computeDailySalesSummary } from './utils/calculator';
 import { toLocalDateKey } from './utils/formatters';
+import {
+  GITHUB_RELEASES_PAGE_URL,
+  checkOnlineUpdate,
+  getDesktopUpdateBridge,
+  type OnlineUpdateCheckResult,
+} from './utils/offlineUpdater';
 import { useI18n } from './i18n/I18nContext';
 import { TopBar } from './components/TopBar';
 import type { AppPage } from './components/uiHelpers';
@@ -94,6 +100,10 @@ export function App() {
   const [closingBackupNotice, setClosingBackupNotice] = useState(false);
   const [pairingFromUrl, setPairingFromUrl] = useState(false);
   const autoPairHandledRef = useRef(false);
+  const [availableUpdate, setAvailableUpdate] = useState<OnlineUpdateCheckResult | null>(null);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
+  const [applyingStartupUpdate, setApplyingStartupUpdate] = useState(false);
+  const [startupUpdateError, setStartupUpdateError] = useState<string | null>(null);
 
   const dismissSyncLoginModal = useCallback(() => {
     setSyncBannerHidden(true);
@@ -162,6 +172,69 @@ export function App() {
   useEffect(() => {
     void loadAllData();
   }, [loadAllData]);
+
+  // Quietly check GitHub Releases for a newer version on app startup (and when back online).
+  // Never blocks or shows errors while offline. Manual check stays available in Shop Settings.
+  useEffect(() => {
+    if (!isOnline) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void checkOnlineUpdate()
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ok && res.updateAvailable && res.latestVersion) {
+            setAvailableUpdate(res);
+            setStartupUpdateError(null);
+          } else if (res.ok && !res.updateAvailable) {
+            setAvailableUpdate(null);
+          }
+        })
+        .catch(() => {
+          // Silent failure when offline / network unreachable
+        });
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOnline]);
+
+  const handleApplyStartupUpdate = useCallback(async () => {
+    const updater = getDesktopUpdateBridge();
+    if (!updater?.downloadAndApplyOnlineUpdate || !availableUpdate?.zipAssetUrl) return;
+    setApplyingStartupUpdate(true);
+    setStartupUpdateError(null);
+    try {
+      await flushAutoBackupNow('before-online-update');
+      const res = await updater.downloadAndApplyOnlineUpdate({
+        zipAssetUrl: availableUpdate.zipAssetUrl,
+        sha256AssetUrl: availableUpdate.sha256AssetUrl,
+      });
+      if (!res.ok) {
+        setStartupUpdateError(
+          res.error ||
+            tr(
+              language,
+              'Online update failed. Please try from Shop Settings.',
+              'अनलाइन अपडेट सफल भएन। कृपया पसल सेटिङबाट प्रयास गर्नुहोस्।',
+            ),
+        );
+      }
+    } catch (err) {
+      setStartupUpdateError(
+        err instanceof Error
+          ? err.message
+          : tr(
+              language,
+              'Online update failed.',
+              'अनलाइन अपडेट सफल भएन।',
+            ),
+      );
+    } finally {
+      setApplyingStartupUpdate(false);
+    }
+  }, [availableUpdate, language]);
 
   // Automatic backup when closing app (clicking X), hiding tab, or periodic power-fail guard
   useEffect(() => {
@@ -569,6 +642,88 @@ export function App() {
           </div>
         </div>
       )}
+
+      {availableUpdate?.updateAvailable &&
+        availableUpdate.latestVersion &&
+        dismissedUpdateVersion !== availableUpdate.latestVersion && (() => {
+          const desktopUpdater = getDesktopUpdateBridge();
+          const canOneClickInstall = Boolean(
+            desktopUpdater?.downloadAndApplyOnlineUpdate && availableUpdate.zipAssetUrl,
+          );
+          const releaseUrl = availableUpdate.htmlUrl || GITHUB_RELEASES_PAGE_URL;
+          return (
+            <div
+              role="status"
+              data-testid="startup-update-banner"
+              className="no-print max-w-5xl lg:max-w-none w-full mx-auto px-3 sm:px-4 pt-3 shrink-0"
+            >
+              <div className="p-3 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Download className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    {tr(
+                      language,
+                      `New Update Available: v${availableUpdate.currentVersion} → v${availableUpdate.latestVersion}`,
+                      `नयाँ अपडेट उपलब्ध छ: v${availableUpdate.currentVersion} → v${availableUpdate.latestVersion}`,
+                    )}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canOneClickInstall ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyStartupUpdate()}
+                      disabled={applyingStartupUpdate}
+                      data-testid="startup-update-apply-btn"
+                      className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {applyingStartupUpdate
+                        ? tr(language, 'Updating...', 'अपडेट हुँदैछ...')
+                        : tr(language, 'Update Now', 'अहिले अपडेट गर्नुहोस्')}
+                    </button>
+                  ) : (
+                    <a
+                      href={releaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        if (desktopUpdater?.openExternalUrl) {
+                          e.preventDefault();
+                          void desktopUpdater.openExternalUrl(releaseUrl);
+                        }
+                      }}
+                      className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {tr(language, 'Download Update', 'अपडेट डाउनलोड')}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('settings')}
+                    className="min-h-[34px] px-2.5 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-100 text-emerald-900 font-bold text-xs"
+                  >
+                    {tr(language, 'Details', 'विवरण')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedUpdateVersion(availableUpdate.latestVersion || null)}
+                    aria-label={tr(language, 'Dismiss update notice', 'अपडेट सूचना बन्द गर्नुहोस्')}
+                    className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-emerald-200/70 inline-flex items-center justify-center text-emerald-900"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {startupUpdateError && (
+                  <div className="w-full text-xs font-bold text-red-700 pt-1">
+                    {startupUpdateError}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
       {autoSyncBanner && (
         <div
