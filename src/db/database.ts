@@ -692,6 +692,7 @@ export async function saveShopSettings(settings: ShopSettings): Promise<ShopSett
         : {}),
       autoPrint: Boolean(settings.printer?.autoPrint),
     },
+    updatedAt: Date.now(),
   };
 
   await db.put('settings', normalized);

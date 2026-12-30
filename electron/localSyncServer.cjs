@@ -180,11 +180,31 @@ function mergeShopPayloads(existing, incoming) {
     }
   }
 
-  const mergedSettings =
+  let mergedSettings;
+  if (
     isDefaultUnconfiguredSettings(incoming.settings) &&
     !isDefaultUnconfiguredSettings(existing.settings)
-      ? existing.settings
-      : incoming.settings;
+  ) {
+    mergedSettings = existing.settings;
+  } else if (
+    isDefaultUnconfiguredSettings(existing.settings) &&
+    !isDefaultUnconfiguredSettings(incoming.settings)
+  ) {
+    mergedSettings = incoming.settings;
+  } else {
+    const existingUpdatedAt =
+      typeof existing.settings?.updatedAt === 'number' &&
+      Number.isFinite(existing.settings.updatedAt)
+        ? existing.settings.updatedAt
+        : 0;
+    const incomingUpdatedAt =
+      typeof incoming.settings?.updatedAt === 'number' &&
+      Number.isFinite(incoming.settings.updatedAt)
+        ? incoming.settings.updatedAt
+        : 0;
+    mergedSettings =
+      incomingUpdatedAt >= existingUpdatedAt ? incoming.settings : existing.settings;
+  }
 
   return {
     app: 'MY_KIRANA_BILL',

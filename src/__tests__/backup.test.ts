@@ -256,4 +256,38 @@ describe('JSON Backup & Restore', () => {
     expect(bills[0].id).toBe(existingBill.id);
     expect(await getLastBillSequence()).toBe(1);
   });
+
+  it('never resets a newly saved shop address when merging stale sync/backup data and reports hasChanges accurately', async () => {
+    await initDatabase();
+    const initial = await getShopSettings();
+    const oldSettings = await saveShopSettings({
+      ...initial,
+      shopNameEn: 'SABNAM KIRANA',
+      address: 'KOSHI GAUN PAALIKAA BHANTAAWAAR',
+      addressNe: 'कोशी गाउँ पालिका भान्टाबारी',
+      phone: '9800961009',
+    });
+
+    // Export stale backup with older address (simulate stale mobile/host snapshot)
+    const staleBackup = parseAndValidateBackup(await exportBackupJson());
+    staleBackup.settings.updatedAt = (oldSettings.updatedAt ?? Date.now()) - 60_000;
+    const staleJson = JSON.stringify(staleBackup);
+
+    // User now updates address using Nepal Location Picker
+    await saveShopSettings({
+      ...oldSettings,
+      address: 'Bhantabari, Koshi Rural Municipality-8, Sunsari',
+      addressNe: 'भान्टाबारी, कोशी गाउँपालिका-८, सुनसरी',
+    });
+
+    // Merging the stale sync payload must NOT revert the address and must report hasChanges=false
+    const mergeRes = await restoreBackupJson(staleJson, 'merge');
+    expect(mergeRes.settingsUpdated).toBe(false);
+    expect(mergeRes.hasChanges).toBe(false);
+
+    const afterMerge = await getShopSettings();
+    expect(afterMerge.address).toBe('Bhantabari, Koshi Rural Municipality-8, Sunsari');
+    expect(afterMerge.addressNe).toBe('भान्टाबारी, कोशी गाउँपालिका-८, सुनसरी');
+  });
 });
+

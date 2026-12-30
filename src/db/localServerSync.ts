@@ -29,6 +29,7 @@ export interface LocalSyncResult {
   billsRestored: number;
   itemsRestored: number;
   billsPreserved: number;
+  hasChanges?: boolean;
   stats?: LocalSyncStats;
   syncedAt?: string;
   error?: string;
@@ -671,6 +672,7 @@ export async function syncNowWithLocalServer(
         billsRestored: mergedRes.billsRestored,
         itemsRestored: mergedRes.itemsRestored,
         billsPreserved: mergedRes.billsPreserved,
+        hasChanges: mergedRes.hasChanges,
         stats: data.stats as LocalSyncStats | undefined,
         syncedAt: lastSyncedAt,
       };

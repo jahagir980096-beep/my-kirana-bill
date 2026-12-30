@@ -370,7 +370,7 @@ export function App() {
       }
       if (!isLocalSyncConnected()) return;
       void syncNowWithLocalServer().then((res) => {
-        if (res.ok && (res.billsRestored > 0 || res.itemsRestored > 0)) {
+        if (res.ok && res.hasChanges) {
           void loadAllData();
         }
       });

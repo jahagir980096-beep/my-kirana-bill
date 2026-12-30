@@ -123,6 +123,7 @@ export interface ShopSettings {
   defaultLanguage: Language;
   defaultVatEnabled?: boolean;
   printer: PrinterConfig;
+  updatedAt?: number;
 }
 
 export interface DailySalesSummary {

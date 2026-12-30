@@ -354,6 +354,9 @@ function validateSettings(raw: unknown): ShopSettings {
         : {}),
       autoPrint: Boolean(rawPrinter.autoPrint),
     },
+    ...(typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
+      ? { updatedAt: raw.updatedAt }
+      : {}),
   };
 }
 
@@ -448,14 +451,51 @@ export function parseAndValidateBackup(jsonString: string): BackupPayload {
   };
 }
 
+function isUnconfiguredPlaceholderSettings(settings: ShopSettings | undefined): boolean {
+  if (!settings) return true;
+  const name = (settings.shopNameEn || '').trim().toUpperCase();
+  const phone = (settings.phone || '').trim();
+  const pan = (settings.panVatNumber || '').trim();
+  const address = (settings.address || '').trim();
+  return (name === '' || name === 'MY KIRANA STORE') && !phone && !pan && !address;
+}
+
+function areSettingsEqual(a: ShopSettings | undefined, b: ShopSettings): boolean {
+  if (!a) return false;
+  return (
+    a.shopNameEn === b.shopNameEn &&
+    a.shopNameNe === b.shopNameNe &&
+    a.address === b.address &&
+    (a.addressNe ?? '') === (b.addressNe ?? '') &&
+    a.phone === b.phone &&
+    a.panVatNumber === b.panVatNumber &&
+    (a.proprietorName ?? '') === (b.proprietorName ?? '') &&
+    a.defaultLanguage === b.defaultLanguage &&
+    Boolean(a.defaultVatEnabled) === Boolean(b.defaultVatEnabled) &&
+    a.printer.paperSize === b.printer.paperSize &&
+    a.printer.connectionType === b.printer.connectionType &&
+    Boolean(a.printer.autoPrint) === Boolean(b.printer.autoPrint) &&
+    (a.printer.bluetoothAddress ?? '') === (b.printer.bluetoothAddress ?? '') &&
+    (a.printer.networkHost ?? '') === (b.printer.networkHost ?? '') &&
+    (a.printer.networkPort ?? 0) === (b.printer.networkPort ?? 0)
+  );
+}
+
 /**
  * Restores a validated JSON backup into IndexedDB.
  * ALWAYS preserves all existing bills (merges by bill id and billNumber so no old bills are ever lost).
+ * In 'merge' mode, never overwrites newer local settings, items, or customers with stale copies.
  */
 export async function restoreBackupJson(
   jsonString: string,
   mode: 'merge' | 'replace_items_keep_bills' = 'merge',
-): Promise<{ itemsRestored: number; billsRestored: number; billsPreserved: number }> {
+): Promise<{
+  itemsRestored: number;
+  billsRestored: number;
+  billsPreserved: number;
+  settingsUpdated: boolean;
+  hasChanges: boolean;
+}> {
   const backup = parseAndValidateBackup(jsonString);
   await initDatabase();
   const db = await getDatabase();
@@ -471,15 +511,59 @@ export async function restoreBackupJson(
   const customersStore = tx.objectStore('customers');
   const paymentsStore = tx.objectStore('customerPayments');
 
-  // 1. Update shop settings cleanly
-  await settingsStore.put(backup.settings);
+  // 1. Update shop settings safely — never let older sync/backup overwrite newer local edits
+  const existingSettings = await settingsStore.get('shop_settings');
+  let settingsUpdated = false;
+  if (mode === 'replace_items_keep_bills' || !existingSettings) {
+    if (!areSettingsEqual(existingSettings, backup.settings)) {
+      settingsUpdated = true;
+    }
+    await settingsStore.put(backup.settings);
+  } else {
+    const existingIsDefault = isUnconfiguredPlaceholderSettings(existingSettings);
+    const incomingIsDefault = isUnconfiguredPlaceholderSettings(backup.settings);
+    const existingUpdatedAt = existingSettings.updatedAt ?? 0;
+    const incomingUpdatedAt = backup.settings.updatedAt ?? 0;
 
-  // 2. Restore grocery items according to mode
+    const shouldApplyIncomingSettings =
+      (existingIsDefault && !incomingIsDefault) ||
+      (!incomingIsDefault && incomingUpdatedAt > existingUpdatedAt) ||
+      (!incomingIsDefault && existingUpdatedAt === 0 && incomingUpdatedAt === 0);
+
+    if (shouldApplyIncomingSettings && !areSettingsEqual(existingSettings, backup.settings)) {
+      await settingsStore.put(backup.settings);
+      settingsUpdated = true;
+    } else if (
+      shouldApplyIncomingSettings &&
+      incomingUpdatedAt > existingUpdatedAt
+    ) {
+      await settingsStore.put(backup.settings);
+    }
+  }
+
+  // 2. Restore grocery items according to mode (preserve newer local items during merge)
+  let itemsChanged = 0;
   if (mode === 'replace_items_keep_bills') {
     await itemsStore.clear();
-  }
-  for (const item of backup.items) {
-    await itemsStore.put(item);
+    for (const item of backup.items) {
+      await itemsStore.put(item);
+      itemsChanged += 1;
+    }
+  } else {
+    const existingItems = await itemsStore.getAll();
+    const existingItemById = new Map<string, GroceryItem>(existingItems.map((i) => [i.id, i]));
+    for (const item of backup.items) {
+      const prev = existingItemById.get(item.id);
+      if (!prev) {
+        await itemsStore.put(item);
+        existingItemById.set(item.id, item);
+        itemsChanged += 1;
+      } else if ((item.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
+        await itemsStore.put(item);
+        existingItemById.set(item.id, item);
+        itemsChanged += 1;
+      }
+    }
   }
   const itemsRestored = backup.items.length;
 
@@ -518,18 +602,28 @@ export async function restoreBackupJson(
     }
   }
 
-  // 4. Merge customers & payments safely (never delete existing records)
+  // 4. Merge customers & payments safely (never delete existing records or overwrite newer customers)
+  let customersChanged = 0;
   if (backup.customers && backup.customers.length > 0) {
+    const existingCustomers = await customersStore.getAll();
+    const existingCustById = new Map<string, Customer>(existingCustomers.map((c) => [c.id, c]));
     for (const cust of backup.customers) {
-      await customersStore.put(cust);
+      const prev = existingCustById.get(cust.id);
+      if (!prev || (cust.updatedAt ?? 0) > (prev.updatedAt ?? 0)) {
+        await customersStore.put(cust);
+        existingCustById.set(cust.id, cust);
+        customersChanged += 1;
+      }
     }
   }
+  let paymentsChanged = 0;
   if (backup.customerPayments && backup.customerPayments.length > 0) {
     const existingPayIds = new Set((await paymentsStore.getAllKeys()) as string[]);
     for (const pay of backup.customerPayments) {
       if (!existingPayIds.has(pay.id)) {
         await paymentsStore.put(pay);
         existingPayIds.add(pay.id);
+        paymentsChanged += 1;
       }
     }
   }
@@ -540,9 +634,18 @@ export async function restoreBackupJson(
 
   await tx.done;
 
+  const hasChanges =
+    settingsUpdated ||
+    itemsChanged > 0 ||
+    billsRestored > 0 ||
+    customersChanged > 0 ||
+    paymentsChanged > 0;
+
   return {
     itemsRestored,
     billsRestored,
     billsPreserved,
+    settingsUpdated,
+    hasChanges,
   };
 }

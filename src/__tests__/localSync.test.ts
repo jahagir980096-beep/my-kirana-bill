@@ -177,6 +177,34 @@ describe('mergeShopPayloads', () => {
     expect(reverseMerged.bills).toHaveLength(2);
     expect((reverseMerged.bills.find((b) => b.id === 'bill-1') as Bill | undefined)?.total).toBe(250);
   });
+
+  it('keeps newer shop settings/address by updatedAt so stale connected devices cannot reset it', () => {
+    const pcUpdated = makePayload({
+      settings: makeSettings({
+        shopNameEn: 'SABNAM KIRANA',
+        address: 'Bhantabari, Koshi Rural Municipality-8, Sunsari',
+        addressNe: 'भान्टाबारी, कोशी गाउँपालिका-८, सुनसरी',
+        phone: '9800961009',
+        updatedAt: 1767080000000,
+      }),
+    });
+    const staleMobile = makePayload({
+      settings: makeSettings({
+        shopNameEn: 'SABNAM KIRANA',
+        address: 'KOSHI GAUN PAALIKAA BHANTAAWAAR',
+        addressNe: 'कोशी गाउँ पालिका भान्टाबारी',
+        phone: '9800961009',
+        updatedAt: 1767070000000,
+      }),
+    });
+
+    const merged = mergeShopPayloads(pcUpdated, staleMobile);
+    expect(merged.settings.address).toBe('Bhantabari, Koshi Rural Municipality-8, Sunsari');
+    expect(merged.settings.addressNe).toBe('भान्टाबारी, कोशी गाउँपालिका-८, सुनसरी');
+
+    const reverse = mergeShopPayloads(staleMobile, pcUpdated);
+    expect(reverse.settings.address).toBe('Bhantabari, Koshi Rural Municipality-8, Sunsari');
+  });
 });
 
 describe('Local Disk & Shop Wi-Fi Sync Router', () => {

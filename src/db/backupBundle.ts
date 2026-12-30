@@ -1782,7 +1782,7 @@ export async function mergeHostSyncDataIfDesktop(): Promise<{
     if (res?.ok && res.json) {
       const merged = await restoreBackupJson(res.json, 'merge');
       return {
-        restored: merged.billsRestored > 0 || merged.itemsRestored > 0,
+        restored: merged.hasChanges,
         billsRestored: merged.billsRestored,
         itemsRestored: merged.itemsRestored,
       };

@@ -184,7 +184,25 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
     };
   }, []);
 
+  const lastSyncedSettingsKeyRef = useRef<string>('');
+
   useEffect(() => {
+    const key = JSON.stringify({
+      shopNameEn: settings.shopNameEn,
+      shopNameNe: settings.shopNameNe,
+      address: settings.address,
+      addressNe: settings.addressNe ?? '',
+      phone: settings.phone,
+      panVatNumber: settings.panVatNumber,
+      proprietorName: settings.proprietorName ?? '',
+      paperSize: settings.printer.paperSize,
+      defaultLanguage: settings.defaultLanguage,
+      defaultVatEnabled: Boolean(settings.defaultVatEnabled),
+    });
+    if (lastSyncedSettingsKeyRef.current === key) {
+      return;
+    }
+    lastSyncedSettingsKeyRef.current = key;
     setShopNameEn(settings.shopNameEn);
     setShopNameNe(settings.shopNameNe);
     setAddress(settings.address);
@@ -235,13 +253,31 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
     setAddressNeManual(false);
   };
 
-  const handleApplyNepalAddress = (addressEnVal: string, addressNeVal: string) => {
+  const handleApplyNepalAddress = async (addressEnVal: string, addressNeVal: string) => {
     setAddress(addressEnVal);
     setAddressNe(addressNeVal);
     setAddressNeManual(true);
+    try {
+      await persistSettings({
+        address: addressEnVal,
+        addressNe: addressNeVal,
+      });
+      setStatusMsg({
+        type: 'success',
+        message: tr(
+          defaultLanguage,
+          'Shop address applied & saved permanently!',
+          'पसलको ठेगाना लागू भई स्थायी रूपमा सुरक्षित भयो!',
+        ),
+      });
+    } catch {
+      // User can still press Save Shop Settings if IndexedDB write was temporarily busy
+    }
   };
 
   const persistSettings = async (overrides?: {
+    address?: string;
+    addressNe?: string;
     paperSize?: PaperSize;
     defaultLanguage?: Language;
     defaultVatEnabled?: boolean;
@@ -251,12 +287,14 @@ export const ShopSettingsPage: React.FC<ShopSettingsPageProps> = ({
     const nextDefaultVatEnabled = overrides?.defaultVatEnabled ?? defaultVatEnabled;
 
     const cleanedNameEn = shopNameEn.trim() || 'MY KIRANA STORE';
-    const cleanedAddressEn = address.trim();
+    const rawAddressEn = overrides?.address !== undefined ? overrides.address : address;
+    const rawAddressNe = overrides?.addressNe !== undefined ? overrides.addressNe : addressNe;
+    const cleanedAddressEn = rawAddressEn.trim();
     const cleanedNameNe =
       shopNameNe.trim() ||
       (autoNepaliTyping ? transliterateToNepali(cleanedNameEn) : '');
     const cleanedAddressNe =
-      addressNe.trim() ||
+      rawAddressNe.trim() ||
       (autoNepaliTyping && cleanedAddressEn
         ? transliterateToNepali(cleanedAddressEn)
         : '');
