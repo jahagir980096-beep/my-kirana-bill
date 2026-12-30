@@ -125,7 +125,7 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
 
       {/* Search + Date Filter Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-        <div className="sm:col-span-7 relative">
+        <div className="sm:col-span-7 relative min-w-0">
           <Search className="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -134,10 +134,10 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
             data-testid="bill-history-search"
             placeholder={tr(
               language,
-              'Search by Bill No (e.g. 0001), Item, Customer or Phone...',
-              'बिल नं (जस्तै 0001), सामान, ग्राहकको नाम वा फोनबाट खोज्नुहोस्...',
+              'Search Bill No, Item, Customer or Phone...',
+              'बिल नं, सामान, ग्राहकको नाम वा फोन खोज्नुहोस्...',
             )}
-            className="w-full min-h-[48px] pl-11 pr-10 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white text-sm sm:text-base"
+            className="w-full min-w-0 min-h-[48px] pl-11 pr-10 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white text-sm sm:text-base"
           />
           {searchQuery && (
             <button
@@ -151,9 +151,9 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
           )}
         </div>
 
-        <div className="sm:col-span-5 flex items-center gap-2">
-          <div className="relative flex-1">
-            <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="sm:col-span-5 flex items-center gap-2 min-w-0">
+          <div className="relative flex-1 min-w-0">
+            <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
             <input
               type="date"
               value={dateFilter}
@@ -163,19 +163,19 @@ export const BillHistoryPage: React.FC<BillHistoryPageProps> = ({
               }}
               data-testid="bill-history-date-filter"
               aria-label={tr(language, 'Filter by date', 'मिति अनुसार छान्नुहोस्')}
-              className="w-full min-h-[48px] pl-9 pr-3 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white text-sm font-medium"
+              className="block w-full min-w-0 max-w-full appearance-none h-[48px] pl-9 pr-3 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white text-sm font-medium text-slate-800"
             />
           </div>
-          {(dateFilter || dateQuickFilter !== 'ALL') && (
+          {dateFilter && (
             <button
               type="button"
               onClick={() => {
                 setDateFilter('');
                 setDateQuickFilter('ALL');
               }}
-              className="min-h-[48px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs whitespace-nowrap"
+              className="shrink-0 min-h-[48px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs whitespace-nowrap"
             >
-              {tr(language, 'All Dates', 'सबै मिति')}
+              {tr(language, 'Clear', 'हटाउनुहोस्')}
             </button>
           )}
         </div>

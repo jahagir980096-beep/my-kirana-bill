@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Calculator,
   History,
   Settings,
@@ -16,6 +17,10 @@ import { tr } from './uiHelpers';
 interface TopBarProps {
   currentPage: AppPage;
   onNavigate: (page: AppPage) => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
   isOnline: boolean;
   onOpenCalculator?: () => void;
 }
@@ -23,27 +28,74 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   currentPage,
   onNavigate,
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward,
   isOnline,
   onOpenCalculator,
 }) => {
   const { language, toggleLanguage } = useI18n();
   const isHome = currentPage === 'dashboard';
+  const effectiveCanGoBack = onBack ? Boolean(canGoBack) : !isHome;
+  const effectiveCanGoForward = Boolean(onForward && canGoForward);
+  const showMobileNavButtons = !isHome || effectiveCanGoBack || effectiveCanGoForward;
+
+  const handleBackClick = () => {
+    if (onBack) {
+      if (effectiveCanGoBack) onBack();
+    } else if (!isHome) {
+      onNavigate('dashboard');
+    }
+  };
+
+  const handleForwardClick = () => {
+    if (onForward && effectiveCanGoForward) {
+      onForward();
+    }
+  };
 
   return (
     <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 shadow-xs shrink-0 overflow-hidden">
       <div className="w-full max-w-5xl lg:max-w-none mx-auto px-2 sm:px-4 h-14 sm:h-16 lg:h-12 flex items-center justify-between gap-1.5 sm:gap-2">
-        {/* Left: Back button (when off dashboard) + App Title */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden">
-          {!isHome && (
+        {/* Left: Back & Forward keys + App Logo & Title */}
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-hidden">
+          <div
+            className={`${
+              showMobileNavButtons ? 'inline-flex' : 'hidden sm:inline-flex'
+            } items-center gap-1 shrink-0`}
+          >
             <button
               type="button"
-              onClick={() => onNavigate('dashboard')}
-              aria-label={tr(language, 'Back to Dashboard', 'मुख्य पृष्ठमा फर्कनुहोस्')}
-              className="min-h-[38px] min-w-[38px] sm:min-h-[44px] sm:min-w-[44px] lg:min-h-[34px] lg:min-w-[34px] inline-flex items-center justify-center rounded-xl lg:rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-green-50 hover:text-green-800 hover:border-green-300 active:bg-green-100 shrink-0"
+              onClick={handleBackClick}
+              disabled={!effectiveCanGoBack}
+              data-testid="topbar-back-btn"
+              aria-label={tr(language, 'Back to Dashboard', 'पछाडि जानुहोस्')}
+              title={tr(language, 'Back (Alt+←)', 'पछाडि (Alt+←)')}
+              className={`min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] lg:min-h-[32px] lg:min-w-[32px] inline-flex items-center justify-center rounded-xl lg:rounded-lg border shrink-0 transition-colors ${
+                effectiveCanGoBack
+                  ? 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-green-50 hover:text-green-800 hover:border-green-300 active:bg-green-100'
+                  : 'border-slate-200/70 bg-slate-50/50 text-slate-300 cursor-not-allowed'
+              }`}
             >
               <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 lg:w-4 lg:h-4" />
             </button>
-          )}
+            <button
+              type="button"
+              onClick={handleForwardClick}
+              disabled={!effectiveCanGoForward}
+              data-testid="topbar-forward-btn"
+              aria-label={tr(language, 'Forward', 'अगाडि जानुहोस्')}
+              title={tr(language, 'Forward (Alt+→)', 'अगाडि (Alt+→)')}
+              className={`min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] lg:min-h-[32px] lg:min-w-[32px] inline-flex items-center justify-center rounded-xl lg:rounded-lg border shrink-0 transition-colors ${
+                effectiveCanGoForward
+                  ? 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-green-50 hover:text-green-800 hover:border-green-300 active:bg-green-100'
+                  : 'border-slate-200/70 bg-slate-50/50 text-slate-300 cursor-not-allowed'
+              }`}
+            >
+              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 lg:w-4 lg:h-4" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => onNavigate('dashboard')}
@@ -54,7 +106,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               alt="MY KIRANA BILL"
               className="w-8 h-8 sm:w-9 sm:h-9 lg:w-8 lg:h-8 rounded-full object-cover bg-white ring-1 ring-green-200 shrink-0"
             />
-            <span className={`${!isHome ? 'hidden sm:block' : 'block'} min-w-0 truncate`}>
+            <span className={`${showMobileNavButtons ? 'hidden sm:block' : 'block'} min-w-0 truncate`}>
               <span className="block font-extrabold text-xs sm:text-lg lg:text-sm tracking-tight text-slate-900 leading-tight truncate">
                 MY KIRANA BILL
               </span>

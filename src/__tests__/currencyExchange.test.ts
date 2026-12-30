@@ -28,11 +28,25 @@ describe('NPR <-> INR Currency & Batta Exchange Math', () => {
   });
 
   it('persists one-time rate and Batta settings in localStorage', () => {
-    saveExchangeSettings({ baseRate: 1.5, battaPer100: 7, battaMode: 'add' });
+    saveExchangeSettings({ baseRate: 1.62, battaPer100: 7, battaMode: 'add' });
     const reloaded = loadExchangeSettings();
-    expect(reloaded.baseRate).toBe(1.5);
+    expect(reloaded.baseRate).toBe(1.62);
     expect(reloaded.battaPer100).toBe(7);
-    expect(getEffectiveNprPer100Inr(reloaded)).toBe(157);
+    expect(getEffectiveNprPer100Inr(reloaded)).toBe(169);
+  });
+
+  it('auto-migrates legacy unversioned 1.5 baseRate in localStorage to 1.6 while keeping Batta', () => {
+    window.localStorage.setItem(
+      CURRENCY_EXCHANGE_STORAGE_KEY,
+      JSON.stringify({ baseRate: 1.5, battaPer100: 7, battaMode: 'add' }),
+    );
+    const migrated = loadExchangeSettings();
+    expect(migrated).toEqual({
+      baseRate: 1.6,
+      battaPer100: 7,
+      battaMode: 'add',
+    });
+    expect(getEffectiveNprPer100Inr(migrated)).toBe(167);
   });
 
   it('converts INR -> NPR with exact Base + Batta breakdown', () => {

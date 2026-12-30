@@ -298,5 +298,40 @@ describe('MY KIRANA BILL — UI Integration Tests', () => {
       expect(manageRows[0]).toHaveTextContent('NPR 580.00 / Box');
     });
   });
+
+  it('supports Back and Forward navigation buttons and Alt+ArrowLeft / Alt+ArrowRight shortcuts', async () => {
+    renderApp();
+
+    const backBtn = await screen.findByTestId('topbar-back-btn');
+    const forwardBtn = screen.getByTestId('topbar-forward-btn');
+    expect(backBtn).toBeDisabled();
+    expect(forwardBtn).toBeDisabled();
+
+    // Dashboard -> Bill History -> Shop Settings
+    fireEvent.click(screen.getByTestId('dashboard-bill-history'));
+    expect(await screen.findByTestId('bill-history-search')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-back-btn')).not.toBeDisabled();
+    expect(screen.getByTestId('topbar-forward-btn')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('shop-settings-button'));
+    expect(await screen.findByTestId('about-software-card')).toBeInTheDocument();
+
+    // Go Back to Bill History
+    fireEvent.click(screen.getByTestId('topbar-back-btn'));
+    expect(await screen.findByTestId('bill-history-search')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-forward-btn')).not.toBeDisabled();
+
+    // Go Forward to Shop Settings
+    fireEvent.click(screen.getByTestId('topbar-forward-btn'));
+    expect(await screen.findByTestId('about-software-card')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-forward-btn')).toBeDisabled();
+
+    // Alt+ArrowLeft goes Back; Alt+ArrowRight goes Forward
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(await screen.findByTestId('bill-history-search')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(await screen.findByTestId('about-software-card')).toBeInTheDocument();
+  });
 });
+
 

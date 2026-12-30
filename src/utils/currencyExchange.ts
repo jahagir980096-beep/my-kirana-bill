@@ -3,7 +3,7 @@ import { roundCurrency } from './calculator';
 export type BattaMode = 'add' | 'subtract';
 
 export interface CurrencyExchangeSettings {
-  /** Base NPR per 1 INR (e.g., 1.5 -> ₹100 = 150 NPR, or 1.6 -> ₹100 = 160 NPR) */
+  /** Base NPR per 1 INR (standard Nepal pegged rate: 1.6 -> ₹100 = 160 NPR) */
   baseRate: number;
   /** Extra Batta (बट्टा) in NPR per ₹100 INR (e.g., 6 or 7) */
   battaPer100: number;
@@ -58,6 +58,12 @@ export function sanitizeExchangeSettings(
   };
 }
 
+const EXCHANGE_SETTINGS_SCHEMA_VERSION = 2;
+
+interface StoredExchangeSettings extends Partial<CurrencyExchangeSettings> {
+  version?: number;
+}
+
 export function loadExchangeSettings(): CurrencyExchangeSettings {
   if (typeof window === 'undefined') {
     return { ...DEFAULT_EXCHANGE_SETTINGS };
@@ -65,8 +71,25 @@ export function loadExchangeSettings(): CurrencyExchangeSettings {
   try {
     const stored = window.localStorage.getItem(CURRENCY_EXCHANGE_STORAGE_KEY);
     if (!stored) return { ...DEFAULT_EXCHANGE_SETTINGS };
-    const parsed = JSON.parse(stored) as Partial<CurrencyExchangeSettings>;
-    return sanitizeExchangeSettings(parsed);
+    const parsed = JSON.parse(stored) as StoredExchangeSettings;
+    const clean = sanitizeExchangeSettings(parsed);
+    // One-time migration: old versions defaulted to 1.5; upgrade unversioned saved 1.5 -> 1.6
+    if (parsed?.version !== EXCHANGE_SETTINGS_SCHEMA_VERSION && clean.baseRate === 1.5) {
+      const migrated: CurrencyExchangeSettings = {
+        ...clean,
+        baseRate: DEFAULT_EXCHANGE_SETTINGS.baseRate,
+      };
+      try {
+        window.localStorage.setItem(
+          CURRENCY_EXCHANGE_STORAGE_KEY,
+          JSON.stringify({ ...migrated, version: EXCHANGE_SETTINGS_SCHEMA_VERSION }),
+        );
+      } catch {
+        // Ignore storage write errors in private browsing
+      }
+      return migrated;
+    }
+    return clean;
   } catch {
     return { ...DEFAULT_EXCHANGE_SETTINGS };
   }
@@ -78,7 +101,10 @@ export function saveExchangeSettings(
   const clean = sanitizeExchangeSettings(settings);
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(CURRENCY_EXCHANGE_STORAGE_KEY, JSON.stringify(clean));
+      window.localStorage.setItem(
+        CURRENCY_EXCHANGE_STORAGE_KEY,
+        JSON.stringify({ ...clean, version: EXCHANGE_SETTINGS_SCHEMA_VERSION }),
+      );
       window.dispatchEvent(new CustomEvent(CURRENCY_EXCHANGE_EVENT, { detail: clean }));
     } catch {
       // Ignore storage quota errors in private browsing
@@ -89,7 +115,7 @@ export function saveExchangeSettings(
 
 /**
  * Effective NPR value for ₹100 INR after applying Batta.
- * Example: baseRate = 1.5, battaPer100 = 6, battaMode = 'add' -> 156 NPR per ₹100 INR.
+ * Example: baseRate = 1.6, battaPer100 = 6, battaMode = 'add' -> 166 NPR per ₹100 INR.
  */
 export function getEffectiveNprPer100Inr(settings: CurrencyExchangeSettings): number {
   const basePer100 = settings.baseRate * 100;
@@ -101,7 +127,7 @@ export function getEffectiveNprPer100Inr(settings: CurrencyExchangeSettings): nu
 
 /**
  * Converts Indian Rupees (INR) -> Nepalese Rupees (NPR) with exact Base + Batta breakdown.
- * Example: ₹100 INR @ 1.5 + 6 Batta => Base 150 + Batta 6 = 156 NPR.
+ * Example: ₹100 INR @ 1.6 + 6 Batta => Base 160 + Batta 6 = 166 NPR.
  */
 export function convertInrToNpr(
   inrAmount: number,
@@ -136,7 +162,7 @@ export function convertInrToNpr(
 
 /**
  * Converts Nepalese Rupees (NPR) -> Indian Rupees (INR) with exact Base + Batta breakdown.
- * Example: 156 NPR @ 1.5 + 6 Batta (156/100) => ₹100 INR, Base 150 NPR, Batta 6 NPR.
+ * Example: 166 NPR @ 1.6 + 6 Batta (166/100) => ₹100 INR, Base 160 NPR, Batta 6 NPR.
  */
 export function convertNprToInr(
   nprAmount: number,

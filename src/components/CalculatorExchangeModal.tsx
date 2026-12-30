@@ -33,7 +33,7 @@ interface CalculatorExchangeModalProps {
   initialTab?: 'exchange' | 'calculator' | 'history';
 }
 
-const RATE_PRESETS = [1.5, 1.6];
+const RATE_PRESETS = [1.6];
 const BATTA_PRESETS = [0, 5, 6, 7, 8, 10];
 const QUICK_AMOUNTS = [100, 200, 500, 1000, 2000, 5000];
 
@@ -54,7 +54,7 @@ export const CalculatorExchangeModal: React.FC<CalculatorExchangeModalProps> = (
   const [history, setHistory] = useState<CalculatorHistoryEntry[]>(() =>
     loadCalculatorHistory(),
   );
-  const [showRateEditor, setShowRateEditor] = useState(false);
+  const [showRateEditor, setShowRateEditor] = useState(true);
   const [autoSavedLabel, setAutoSavedLabel] = useState(false);
 
   // Saved NPR <-> INR + Batta settings

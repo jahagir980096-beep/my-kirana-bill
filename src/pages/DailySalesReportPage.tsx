@@ -129,12 +129,12 @@ export const DailySalesReportPage: React.FC<DailySalesReportPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto min-w-0">
           <button
             type="button"
             onClick={() => setSelectedDate((prev) => shiftDateKey(prev, -1))}
             aria-label={tr(language, 'Previous day', 'अघिल्लो दिन')}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-green-50 text-slate-700"
+            className="shrink-0 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-green-50 text-slate-700"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -145,14 +145,14 @@ export const DailySalesReportPage: React.FC<DailySalesReportPageProps> = ({
             onChange={(e) => setSelectedDate(e.target.value || todayKey)}
             data-testid="daily-report-date-input"
             aria-label={tr(language, 'Select report date', 'रिपोर्ट मिति छान्नुहोस्')}
-            className="min-h-[44px] px-3 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white font-bold text-sm text-slate-900"
+            className="min-w-0 flex-1 sm:flex-none max-w-full appearance-none h-[44px] px-3 rounded-xl border-2 border-slate-200 focus:border-green-700 focus:outline-none bg-white font-bold text-sm text-slate-900"
           />
 
           <button
             type="button"
             onClick={() => setSelectedDate((prev) => shiftDateKey(prev, 1))}
             aria-label={tr(language, 'Next day', 'अर्को दिन')}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-green-50 text-slate-700"
+            className="shrink-0 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-green-50 text-slate-700"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -161,7 +161,7 @@ export const DailySalesReportPage: React.FC<DailySalesReportPageProps> = ({
             <button
               type="button"
               onClick={() => setSelectedDate(todayKey)}
-              className="min-h-[44px] px-3 rounded-xl bg-green-700 text-white font-bold text-xs"
+              className="shrink-0 min-h-[44px] px-3 rounded-xl bg-green-700 text-white font-bold text-xs"
             >
               {tr(language, 'Today', 'आज')}
             </button>
@@ -171,7 +171,7 @@ export const DailySalesReportPage: React.FC<DailySalesReportPageProps> = ({
             type="button"
             onClick={() => void exportDailySalesExcelFile(bills, selectedDate, settings)}
             data-testid="daily-report-export-excel-btn"
-            className="min-h-[44px] px-3 rounded-xl border border-green-700 bg-green-50 hover:bg-green-100 text-green-900 font-bold text-xs inline-flex items-center gap-1.5"
+            className="shrink-0 min-h-[44px] px-3 rounded-xl border border-green-700 bg-green-50 hover:bg-green-100 text-green-900 font-bold text-xs inline-flex items-center gap-1.5"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span className="hidden sm:inline">

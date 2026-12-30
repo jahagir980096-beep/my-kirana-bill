@@ -55,7 +55,13 @@ import { CalculatorExchangeModal } from './components/CalculatorExchangeModal';
 
 export function App() {
   const { language, setLanguage } = useI18n();
-  const [currentPage, setCurrentPage] = useState<AppPage>('dashboard');
+  const [navState, setNavState] = useState<{ history: AppPage[]; index: number }>({
+    history: ['dashboard'],
+    index: 0,
+  });
+  const currentPage: AppPage = navState.history[navState.index] ?? 'dashboard';
+  const canGoBack = navState.index > 0;
+  const canGoForward = navState.index < navState.history.length - 1;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [items, setItems] = useState<GroceryItem[]>([]);
@@ -247,7 +253,7 @@ export function App() {
     };
   }, []);
 
-  // Global F9 keyboard shortcut for Calculator & NPR <-> INR Batta modal
+  // Global keyboard shortcuts: F9 Calculator, Escape close, Alt+← / Alt+→ Back & Forward
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F9') {
@@ -255,6 +261,22 @@ export function App() {
         setShowCalculatorModal((prev) => !prev);
       } else if (e.key === 'Escape') {
         setShowCalculatorModal(false);
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setNavState((prev) => {
+          if (prev.index <= 0) return prev;
+          const target = prev.history[prev.index - 1];
+          if (target !== 'new-bill') setEditingBill(null);
+          return { ...prev, index: prev.index - 1 };
+        });
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        setNavState((prev) => {
+          if (prev.index >= prev.history.length - 1) return prev;
+          const target = prev.history[prev.index + 1];
+          if (target !== 'new-bill') setEditingBill(null);
+          return { ...prev, index: prev.index + 1 };
+        });
       }
     };
     window.addEventListener('keydown', handleGlobalKeyDown);
@@ -385,17 +407,50 @@ export function App() {
     scheduleLocalServerSync('bill-updated');
   }, []);
 
+  const pushPage = useCallback((page: AppPage) => {
+    setNavState((prev) => {
+      const active = prev.history[prev.index];
+      if (active === page) return prev;
+      const nextHistory = [...prev.history.slice(0, prev.index + 1), page];
+      const trimmed =
+        nextHistory.length > 50 ? nextHistory.slice(nextHistory.length - 50) : nextHistory;
+      return { history: trimmed, index: trimmed.length - 1 };
+    });
+  }, []);
+
+  const handleGoBack = useCallback(() => {
+    setNavState((prev) => {
+      if (prev.index <= 0) return prev;
+      const target = prev.history[prev.index - 1];
+      if (target !== 'new-bill') {
+        setEditingBill(null);
+      }
+      return { ...prev, index: prev.index - 1 };
+    });
+  }, []);
+
+  const handleGoForward = useCallback(() => {
+    setNavState((prev) => {
+      if (prev.index >= prev.history.length - 1) return prev;
+      const target = prev.history[prev.index + 1];
+      if (target !== 'new-bill') {
+        setEditingBill(null);
+      }
+      return { ...prev, index: prev.index + 1 };
+    });
+  }, []);
+
   const handleEditBill = useCallback((bill: Bill) => {
     setEditingBill(bill);
-    setCurrentPage('new-bill');
-  }, []);
+    pushPage('new-bill');
+  }, [pushPage]);
 
   const handleNavigate = useCallback((page: AppPage) => {
     if (page !== 'new-bill') {
       setEditingBill(null);
     }
-    setCurrentPage(page);
-  }, []);
+    pushPage(page);
+  }, [pushPage]);
 
   const refreshCustomersData = useCallback(async () => {
     const [loadedCustomers, loadedPayments] = await Promise.all([
@@ -411,13 +466,13 @@ export function App() {
   const handleStartBillForCustomer = useCallback((customerId: string) => {
     setEditingBill(null);
     setPendingBillCustomerId(customerId);
-    setCurrentPage('new-bill');
-  }, []);
+    pushPage('new-bill');
+  }, [pushPage]);
 
   const handleOpenReportFilter = useCallback((method: PaymentMethod | 'ALL') => {
     setReportPaymentFilter(method);
-    setCurrentPage('daily-report');
-  }, []);
+    pushPage('daily-report');
+  }, [pushPage]);
 
   const handleSettingsSaved = useCallback((updated: ShopSettings) => {
     setSettings(updated);
@@ -482,6 +537,10 @@ export function App() {
       <TopBar
         currentPage={currentPage}
         onNavigate={handleNavigate}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onBack={handleGoBack}
+        onForward={handleGoForward}
         isOnline={isOnline}
         onOpenCalculator={() => setShowCalculatorModal(true)}
       />
@@ -746,7 +805,7 @@ export function App() {
         {currentPage === 'dashboard' && (
           <DashboardPage
             todaySummary={todaySummary}
-            onNavigate={setCurrentPage}
+            onNavigate={handleNavigate}
             onOpenReportFilter={handleOpenReportFilter}
             onOpenCalculator={() => setShowCalculatorModal(true)}
           />
@@ -764,7 +823,7 @@ export function App() {
             editingBill={editingBill}
             onCancelEdit={() => {
               setEditingBill(null);
-              setCurrentPage('bill-history');
+              handleNavigate('bill-history');
             }}
             onBillUpdated={handleBillUpdated}
             onEditBill={handleEditBill}
@@ -810,7 +869,7 @@ export function App() {
           <PrinterSettingsPage
             settings={settings}
             onSettingsSaved={handleSettingsSaved}
-            onNavigate={setCurrentPage}
+            onNavigate={handleNavigate}
           />
         )}
 
@@ -819,7 +878,7 @@ export function App() {
             settings={settings}
             onSettingsSaved={handleSettingsSaved}
             onDataRestored={handleDataRestored}
-            onNavigate={setCurrentPage}
+            onNavigate={handleNavigate}
           />
         )}
       </div>
