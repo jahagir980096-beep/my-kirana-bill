@@ -441,12 +441,18 @@ describe('printerService', () => {
     expect(styleEl?.textContent).toContain('margin: 8mm');
   });
 
-  it('opens WhatsApp directly via Electron openExternalUrl without auto-downloading a PDF', async () => {
+  it('copies PNG bill photo via Electron clipboard and opens clean WhatsApp chat without text', async () => {
+    const receiptGen = await import('../utils/receiptImageGenerator');
+    const fakePng = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const renderSpy = vi.spyOn(receiptGen, 'renderBillImageBlob').mockResolvedValue(fakePng);
+
     const { shareBillDirectToWhatsApp } = await import('../components/BillReceiptModal');
     const openExternalUrl = vi.fn().mockResolvedValue({ ok: true });
+    const copyImageToClipboard = vi.fn().mockResolvedValue({ ok: true });
     (window as unknown as { kiranaDesktop?: unknown }).kiranaDesktop = {
       isDesktop: true,
       openExternalUrl,
+      copyImageToClipboard,
     };
 
     const clickedAnchors: Array<{ href: string; download: string }> = [];
@@ -464,19 +470,31 @@ describe('printerService', () => {
 
       const result = await shareBillDirectToWhatsApp(bill, settings, 'A4', 'en');
       expect(result?.type).toBe('success');
+      expect(result?.message).toContain('Ctrl+V');
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+      expect(copyImageToClipboard).toHaveBeenCalledTimes(1);
+      expect((copyImageToClipboard.mock.calls[0][0] as string).startsWith('data:image/png;base64,')).toBe(
+        true,
+      );
       expect(openExternalUrl).toHaveBeenCalledTimes(1);
-      const calledUrl = openExternalUrl.mock.calls[0][0] as string;
-      expect(calledUrl.startsWith('https://wa.me/9779800961009?text=')).toBe(true);
-      expect(decodeURIComponent(calledUrl)).toContain('#0001');
-      // Must NOT auto-download a PDF file on Electron WhatsApp click
+      expect(openExternalUrl.mock.calls[0][0]).toBe('https://wa.me/9779800961009');
       expect(clickedAnchors.filter((a) => Boolean(a.download))).toHaveLength(0);
     } finally {
+      renderSpy.mockRestore();
       clickSpy.mockRestore();
       delete (window as unknown as { kiranaDesktop?: unknown }).kiranaDesktop;
     }
   });
 
-  it('opens WhatsApp wa.me link in browsers without file share instead of downloading PDF', async () => {
+  it('downloads A4 PNG photo and opens clean WhatsApp chat in browsers without clipboard image write', async () => {
+    const receiptGen = await import('../utils/receiptImageGenerator');
+    const fakePng = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const renderSpy = vi.spyOn(receiptGen, 'renderBillImageBlob').mockResolvedValue(fakePng);
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:mock-a4-png');
+    URL.revokeObjectURL = vi.fn();
+
     const { shareBillDirectToWhatsApp } = await import('../components/BillReceiptModal');
     const clickedAnchors: Array<{ href: string; download: string; target: string }> = [];
     const clickSpy = vi
@@ -493,12 +511,52 @@ describe('printerService', () => {
 
       const result = await shareBillDirectToWhatsApp(bill, settings, 'A4', 'ne');
       expect(result?.type).toBe('success');
-      expect(clickedAnchors.filter((a) => Boolean(a.download))).toHaveLength(0);
-      const waAnchors = clickedAnchors.filter((a) => a.href.startsWith('https://wa.me/9779812345678'));
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+      const downloads = clickedAnchors.filter((a) => Boolean(a.download));
+      expect(downloads).toHaveLength(1);
+      expect(downloads[0].download).toBe('Bill-0001-A4.png');
+      const waAnchors = clickedAnchors.filter((a) => a.href === 'https://wa.me/9779812345678');
       expect(waAnchors).toHaveLength(1);
       expect(waAnchors[0].target).toBe('_blank');
     } finally {
+      renderSpy.mockRestore();
       clickSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it('shares ONLY the A4 PNG image file on mobile browsers supporting native file share', async () => {
+    const receiptGen = await import('../utils/receiptImageGenerator');
+    const fakePng = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+    const renderSpy = vi.spyOn(receiptGen, 'renderBillImageBlob').mockResolvedValue(fakePng);
+
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    const canShareMock = vi.fn().mockReturnValue(true);
+    const origShare = navigator.share;
+    const origCanShare = navigator.canShare;
+    Object.defineProperty(navigator, 'share', { value: shareMock, configurable: true });
+    Object.defineProperty(navigator, 'canShare', { value: canShareMock, configurable: true });
+
+    try {
+      const { shareBillDirectToWhatsApp } = await import('../components/BillReceiptModal');
+      const settings = makeSettings({
+        printer: { paperSize: 'A4', connectionType: 'browser', autoPrint: false },
+      });
+      const bill = makeBill({ customerName: 'Sita', customerPhone: '9800112233' });
+
+      const result = await shareBillDirectToWhatsApp(bill, settings, 'A4', 'en');
+      expect(result?.type).toBe('success');
+      expect(shareMock).toHaveBeenCalledTimes(1);
+      const payload = shareMock.mock.calls[0][0] as { title?: string; text?: string; files?: File[] };
+      expect(payload.text).toBeUndefined();
+      expect(payload.files).toHaveLength(1);
+      expect(payload.files?.[0].name).toBe('Bill-0001-A4.png');
+      expect(payload.files?.[0].type).toBe('image/png');
+    } finally {
+      renderSpy.mockRestore();
+      Object.defineProperty(navigator, 'share', { value: origShare, configurable: true });
+      Object.defineProperty(navigator, 'canShare', { value: origCanShare, configurable: true });
     }
   });
 });

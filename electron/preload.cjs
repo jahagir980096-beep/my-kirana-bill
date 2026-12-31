@@ -34,4 +34,6 @@ contextBridge.exposeInMainWorld('kiranaDesktop', {
   },
   notifyBackupFlushed: () => ipcRenderer.send('kirana:backupFlushed'),
   openExternalUrl: (url) => ipcRenderer.invoke('kirana:openExternalUrl', { url }),
+  copyImageToClipboard: (dataUrl) =>
+    ipcRenderer.invoke('kirana:copyImageToClipboard', { dataUrl }),
 });

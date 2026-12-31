@@ -853,7 +853,7 @@ function renderA4InvoiceCanvas(
     22 + // divider
     54 + // bill no + date (2 lines)
     44 + // 9-box PAN row
-    64; // Buyer's Name + Address/Phone dotted rows
+    92; // Buyer's Name + Address/Phone + Buyer's PAN/VAT dotted rows
 
   const tableHeadH = 66;
   const summaryRowH = 48;
@@ -1008,15 +1008,14 @@ function renderA4InvoiceCanvas(
   };
 
   drawDottedField("खरीददारको नाम (Buyer's Name):", bill.customerName || '');
-  const buyerExtra = [
+  drawDottedField(
+    'ठेगाना / फोन (Address / Phone):',
     bill.customerPhone ? `${bill.customerPhone} (${toNepaliDigits(bill.customerPhone)})` : '',
-    bill.customerPanVat
-      ? `Buyer PAN/VAT: ${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('  |  ');
-  drawDottedField('ठेगाना / फोन (Address / Phone):', buyerExtra);
+  );
+  drawDottedField(
+    "खरीददारको पान/भ्याट (Buyer's PAN/VAT):",
+    bill.customerPanVat ? `${bill.customerPanVat} (${toNepaliDigits(bill.customerPanVat)})` : '',
+  );
   y += 6;
 
   // --- 6-COLUMN TABLE (S.N., Particulars, Qty, Rate, Rs., Ps.) ---

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const https = require('node:https');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } = require('electron');
 
 const APP_TITLE = 'MY KIRANA BILL';
 const APP_ID = 'MY_KIRANA_BILL';
@@ -1478,6 +1478,29 @@ ipcMain.handle('kirana:openExternalUrl', async (_event, payload = {}) => {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to open external application.',
+    };
+  }
+});
+
+ipcMain.handle('kirana:copyImageToClipboard', (_event, payload = {}) => {
+  const dataUrl = typeof payload.dataUrl === 'string' ? payload.dataUrl.trim() : '';
+  if (!dataUrl.startsWith('data:image/png;base64,')) {
+    return { ok: false, error: 'Only PNG image data URLs are supported.' };
+  }
+  if (dataUrl.length > 20 * 1024 * 1024) {
+    return { ok: false, error: 'Image is too large to copy to clipboard.' };
+  }
+  try {
+    const img = nativeImage.createFromDataURL(dataUrl);
+    if (img.isEmpty()) {
+      return { ok: false, error: 'Could not decode PNG image.' };
+    }
+    clipboard.writeImage(img);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to copy image to clipboard.',
     };
   }
 });

@@ -16,7 +16,6 @@ import { printBill } from '../printer/printerService';
 import {
   buildWhatsAppBillText,
   renderBillImageBlob,
-  renderBillPdfBlob,
 } from '../utils/receiptImageGenerator';
 import { ReceiptView } from './ReceiptView';
 import { tr } from './uiHelpers';
@@ -35,6 +34,7 @@ interface BillReceiptModalProps {
 interface KiranaDesktopExternalBridge {
   isDesktop?: boolean;
   openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  copyImageToClipboard?: (dataUrl: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function getDesktopExternalBridge(): KiranaDesktopExternalBridge | null {
@@ -42,6 +42,48 @@ function getDesktopExternalBridge(): KiranaDesktopExternalBridge | null {
   const bridge = (window as unknown as { kiranaDesktop?: KiranaDesktopExternalBridge })
     .kiranaDesktop;
   return bridge && bridge.isDesktop ? bridge : null;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image blob.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function copyImageBlobToClipboard(blob: Blob): Promise<boolean> {
+  const desktop = getDesktopExternalBridge();
+  if (desktop?.copyImageToClipboard) {
+    try {
+      const dataUrl = await blobToDataUrl(blob);
+      if (dataUrl.startsWith('data:image/png;base64,')) {
+        const res = await desktop.copyImageToClipboard(dataUrl);
+        if (res?.ok) {
+          return true;
+        }
+      }
+    } catch {
+      // fall through to browser Clipboard API
+    }
+  }
+
+  if (
+    typeof ClipboardItem !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.clipboard?.write === 'function'
+  ) {
+    try {
+      const item = new ClipboardItem({ 'image/png': blob });
+      await navigator.clipboard.write([item]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 export function formatWhatsAppPhone(rawPhone?: string): string {
@@ -120,18 +162,12 @@ export async function shareBillDirectToWhatsApp(
     printer: { ...settings.printer, paperSize },
   };
   const formatLabel = isA4Selected ? 'A4' : paperSize;
-  const textBody = buildWhatsAppBillText(bill, effectiveSettings, paperSize);
-  const isPdfShare = isA4Selected;
-  const filename = isPdfShare
-    ? `Bill-${bill.billNumber}-A4.pdf`
-    : `Bill-${bill.billNumber}-${formatLabel}.png`;
-  const mimeType = isPdfShare ? 'application/pdf' : 'image/png';
+  const filename = `Bill-${bill.billNumber}-${formatLabel}.png`;
+  const mimeType = 'image/png';
 
   const phone = formatWhatsAppPhone(bill.customerPhone);
-  const encodedText = encodeURIComponent(textBody);
-  const waUrl = phone
-    ? `https://wa.me/${phone}?text=${encodedText}`
-    : `https://wa.me/?text=${encodedText}`;
+  // Open WhatsApp chat cleanly WITHOUT ?text=... so plain text is never sent instead of the bill image.
+  const waUrl = phone ? `https://wa.me/${phone}` : 'https://wa.me/';
 
   const isElectronDesktop = Boolean(getDesktopExternalBridge()?.isDesktop);
 
@@ -152,78 +188,101 @@ export async function shareBillDirectToWhatsApp(
   }
 
   try {
-    // 1. Mobile browsers with native file-share support: send real PDF/PNG + bill text directly
+    const blob = await renderBillImageBlob(bill, effectiveSettings, paperSize);
+    if (!blob) {
+      return {
+        type: 'error',
+        message: tr(
+          language,
+          'Could not create bill photo in this browser. Please try Download PNG or Copy.',
+          'यस ब्राउजरमा बिल फोटो बनाउन सकिएन। कृपया फोटो डाउनलोड वा कपी गर्नुहोस्।',
+        ),
+      };
+    }
+
+    // 1. Mobile browsers with native file-share support: send ONLY the exact PNG bill image directly
     if (supportsFileShare) {
-      const blob = isPdfShare
-        ? await renderBillPdfBlob(bill, effectiveSettings, 'A4')
-        : await renderBillImageBlob(bill, effectiveSettings, paperSize);
-      if (blob) {
-        try {
-          const file = new File([blob], filename, { type: mimeType });
-          if (navigator.canShare({ files: [file] })) {
-            await navigator.share({
-              title: `Bill #${bill.billNumber} (${formatLabel})`,
-              text: textBody,
-              files: [file],
-            });
-            return {
-              type: 'success',
-              message: tr(
-                language,
-                isPdfShare ? 'A4 PDF bill shared on WhatsApp!' : `${formatLabel} bill image shared!`,
-                isPdfShare ? 'A4 PDF बिल WhatsApp मा सेयर भयो!' : `${formatLabel} बिल फोटो सेयर भयो!`,
-              ),
-            };
-          }
-        } catch (shareErr) {
-          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
-            return null;
-          }
-          // Non-abort share failure falls back cleanly to opening WhatsApp directly below
+      try {
+        const file = new File([blob], filename, { type: mimeType });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `Bill #${bill.billNumber} (${formatLabel})`,
+            files: [file],
+          });
+          return {
+            type: 'success',
+            message: tr(
+              language,
+              `${formatLabel} bill photo shared on WhatsApp!`,
+              `${formatLabel} बिल फोटो WhatsApp मा सेयर भयो!`,
+            ),
+          };
         }
+      } catch (shareErr) {
+        if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+          return null;
+        }
+        // Non-abort share failure falls back cleanly to clipboard image / download below
       }
     }
 
-    // 2. Windows Desktop (.exe), PC Browsers & APK fallback:
-    // Open WhatsApp directly with customer number + full itemized bill text WITHOUT unwanted PDF download!
-    // (Save A4 PDF / Save PNG button remains right beside WhatsApp if user ever wants the file.)
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(textBody).catch(() => {});
+    // 2. Windows Desktop (.exe) & PC Browsers:
+    // Copy the crisp PNG bill photo directly to clipboard (never plain text!), then open WhatsApp chat.
+    const imageCopied = await copyImageBlobToClipboard(blob);
+    if (!imageCopied) {
+      triggerBlobDownload(blob, filename);
     }
 
     const opened = await openWhatsAppExternalUrl(waUrl);
     if (!opened) {
       return {
         type: 'error',
-        message: tr(
-          language,
-          'Could not open WhatsApp. Please use Copy Bill.',
-          'WhatsApp खोल्न सकिएन। बिल कपी गर्नुहोस्।',
-        ),
+        message: imageCopied
+          ? tr(
+              language,
+              'Bill photo copied, but WhatsApp could not open. Paste (Ctrl+V) in WhatsApp.',
+              'बिल फोटो कपी भयो, तर WhatsApp खोल्न सकिएन। WhatsApp मा Ctrl+V गरी पेस्ट गर्नुहोस्।',
+            )
+          : tr(
+              language,
+              `Bill photo saved (${filename}), but WhatsApp could not open.`,
+              `बिल फोटो सेभ भयो (${filename}), तर WhatsApp खोल्न सकिएन।`,
+            ),
+      };
+    }
+
+    if (imageCopied) {
+      return {
+        type: 'success',
+        message: phone
+          ? tr(
+              language,
+              `Bill photo copied! WhatsApp opened for ${bill.customerName || phone} — press Ctrl+V then Enter.`,
+              `बिल फोटो कपी भयो! ${bill.customerName || phone} को WhatsApp खुल्यो — Ctrl+V र Enter थिच्नुहोस्।`,
+            )
+          : tr(
+              language,
+              `Bill photo copied! WhatsApp opened — press Ctrl+V then Enter to send ${formatLabel} photo.`,
+              `बिल फोटो कपी भयो! WhatsApp खुल्यो — ${formatLabel} फोटो पठाउन Ctrl+V र Enter थिच्नुहोस्।`,
+            ),
       };
     }
 
     return {
       type: 'success',
-      message: phone
-        ? tr(
-            language,
-            `Opening WhatsApp for ${bill.customerName || phone} with full bill!`,
-            `${bill.customerName || phone} को WhatsApp मा पूरा बिल खुल्दैछ!`,
-          )
-        : tr(
-            language,
-            `Opening WhatsApp with ${formatLabel} bill! (Copied too for quick paste)`,
-            `${formatLabel} बिलसहित WhatsApp खुल्दैछ! (कपी पनि भयो)`,
-          ),
+      message: tr(
+        language,
+        `Bill photo (${filename}) saved! Attach it in WhatsApp to send.`,
+        `बिल फोटो (${filename}) सेभ भयो! WhatsApp मा जोडेर पठाउनुहोस्।`,
+      ),
     };
   } catch {
     return {
       type: 'error',
       message: tr(
         language,
-        'Could not open WhatsApp. Please use Copy Bill.',
-        'WhatsApp खोल्न सकिएन। बिल कपी गर्नुहोस्।',
+        'Could not prepare bill photo for WhatsApp. Please try again.',
+        'WhatsApp को लागि बिल फोटो तयार गर्न सकिएन। कृपया पुन: प्रयास गर्नुहोस्।',
       ),
     };
   }
@@ -317,21 +376,16 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
   const handleDownloadBillFile = async () => {
     setSharingWa(true);
     const formatLabel = isA4Selected ? 'A4' : paperSize;
-    const isPdf = isA4Selected;
-    const filename = isPdf
-      ? `Bill-${bill.billNumber}-A4.pdf`
-      : `Bill-${bill.billNumber}-${formatLabel}.png`;
+    const filename = `Bill-${bill.billNumber}-${formatLabel}.png`;
     try {
-      const blob = isPdf
-        ? await renderBillPdfBlob(bill, effectiveSettings, 'A4')
-        : await renderBillImageBlob(bill, effectiveSettings, paperSize);
+      const blob = await renderBillImageBlob(bill, effectiveSettings, paperSize);
       if (!blob) {
         setFeedback({
           type: 'error',
           message: tr(
             language,
-            'Could not create bill file in this browser.',
-            'यस ब्राउजरमा बिल फाइल बनाउन सकिएन।',
+            'Could not create bill photo in this browser.',
+            'यस ब्राउजरमा बिल फोटो बनाउन सकिएन।',
           ),
         });
         return;
@@ -515,7 +569,7 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
                       : 'text-slate-700 hover:bg-emerald-50'
                   }`}
                 >
-                  {tr(language, 'A4 PDF', 'A4 PDF')}
+                  {tr(language, 'A4 Photo', 'A4 फोटो')}
                 </button>
                 <button
                   type="button"
@@ -559,9 +613,7 @@ export const BillReceiptModal: React.FC<BillReceiptModalProps> = ({
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
-                  {isA4Selected
-                    ? tr(language, 'PDF', 'PDF')
-                    : tr(language, 'PNG', 'फोटो')}
+                  {tr(language, 'PNG', 'फोटो')}
                 </span>
               </button>
 
